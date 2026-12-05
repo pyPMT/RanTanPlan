@@ -480,8 +480,7 @@ private:
     void apply_boolean_effect(
         const EffectExpression& effect,
         BooleanReachability current_state,
-        BooleanReachability& next_state,
-        int layer) const;
+        BooleanReachability& next_state) const;
 
     /**
      * @brief Propagate object fluent effects from applicable actions.

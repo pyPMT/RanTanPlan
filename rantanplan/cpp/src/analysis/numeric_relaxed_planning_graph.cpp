@@ -502,7 +502,6 @@ void NumericRelaxedPlanningGraph::propagate_boolean_effects(
     int prev_layer,
     int next_layer) {
 
-    auto& config = Config::instance();
     const auto& prev_state = layer_states_[prev_layer];
     auto& next_state = layer_states_[next_layer];
 
@@ -540,7 +539,7 @@ void NumericRelaxedPlanningGraph::propagate_boolean_effects(
             }
 
             if (is_applicable) {
-                apply_boolean_effect(*effect_expr, current_state, new_state, next_layer);
+                apply_boolean_effect(*effect_expr, current_state, new_state);
                 // Once we reach BOTH, we can stop (absorbing state)
                 if (new_state == BooleanReachability::BOTH) {
                     break;
@@ -558,8 +557,7 @@ void NumericRelaxedPlanningGraph::propagate_boolean_effects(
 void NumericRelaxedPlanningGraph::apply_boolean_effect(
     const EffectExpression& effect,
     BooleanReachability current_state,
-    BooleanReachability& next_state,
-    int layer) const {
+    BooleanReachability& next_state) const {
 
     // Determine if this is a positive effect (sets to true) or negative (sets to false)
     const auto& pool = problem_.pool();
@@ -1054,7 +1052,6 @@ std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actio
 }
 
 std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actions_individual(int layer) const {
-    auto& config = Config::instance();
     std::vector<const Action*> applicable_actions;
 
     // For each action, check if its precondition is satisfiable given the layer state
@@ -1075,7 +1072,6 @@ std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actio
 }
 
 std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actions_batch(int layer) const {
-    auto& config = Config::instance();
     std::vector<const Action*> applicable_actions;
 
     // Create a fresh solver for this query
@@ -1879,7 +1875,6 @@ void NumericRelaxedPlanningGraph::print_layer_delta(int prev_layer, int curr_lay
     }
 
     // Numeric bound changes
-    auto epsilon = Config::instance().global.epsilon;
     std::vector<std::tuple<int, NumericBounds, NumericBounds>> num_changes;
     for (const auto& [fluent_id, curr_bounds] : curr_state.numeric_bounds) {
         auto prev_it = prev_state.numeric_bounds.find(fluent_id);
