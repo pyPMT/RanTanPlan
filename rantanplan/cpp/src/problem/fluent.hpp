@@ -19,12 +19,12 @@ namespace rantanplan {
 class Fluent {
 public:
     // Constructors
-    Fluent() : id_(-1) {}
+    Fluent() = default;
     Fluent(const std::string& name, const Type* value_type)
-        : name_(name), value_type_(value_type), id_(-1) {}
+        : name_(name), value_type_(value_type) {}
     Fluent(const std::string& name, const Type* value_type,
            const std::vector<Parameter>& parameters)
-        : name_(name), value_type_(value_type), parameters_(parameters), id_(-1) {}
+        : name_(name), value_type_(value_type), parameters_(parameters) {}
     // Accessors
     const std::string& name() const { return name_; }
     int id() const { return id_; }
@@ -127,7 +127,7 @@ public:
 
 private:
     std::string name_;
-    int id_;
+    int id_ = -1;
     const Type* value_type_ = nullptr;
     std::vector<Parameter> parameters_;
     std::optional<Rational> lower_bound_;
