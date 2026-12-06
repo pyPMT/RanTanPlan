@@ -41,16 +41,15 @@
  *   Frozen sides (from lifted effect analysis) are exempt. Guarantees
  *   termination for both linear and non-linear effects.
  *
- * - Lower bound refinement: after interval-based layer expansion, the lower
- *   bound is refined using a Z3 joint goal check (one SAT query per layer).
- *   The interval checker evaluates each goal independently and can be overly
- *   optimistic for conjunctive goals with cross-variable dependencies (e.g.,
- *   c17 >= c16+1 >= ... >= c0+17). The Z3 joint check catches these.
+ * - Lower bound: the first layer at which every goal, checked on its own by
+ *   the interval checker, can hold. Goals are not checked together, so for
+ *   goals that depend on each other (e.g., c17 >= c16+1 >= ... >= c0+17) the
+ *   bound can be well below the number of steps a plan needs.
  *
  * Termination criteria (independent, both on by default):
  *   1. Config::RPG::early_goal_termination: stop when goals are achievable.
  *   2. set_stop_when_all_reachable(true): stop when all actions are reachable
- *      AND goals are jointly achievable (Z3 check).
+ *      AND every goal, checked on its own, can hold.
  * Disabling both runs to true fixpoint (needed for sound variable bounds
  * in AchieversAnalysis and cost lower bounds).
  */

@@ -423,18 +423,14 @@ bool NumericRelaxedPlanningGraph::build() {
             break;
         }
 
-        // Early termination if all actions reachable and goals jointly achieved (if enabled).
-        // Uses Z3 joint goal check: the interval checker evaluates goals independently
-        // and can be over-optimistic. The Z3 check catches cross-variable dependencies.
-        // Continuing past the interval-based stopping point gives more exact layers
-        // for a tighter lower bound.
+        // Early termination once every action is reachable and every goal,
+        // checked on its own, can hold (if enabled).
         if (stop_when_all_reachable_ &&
             are_all_actions_reachable() &&
-            are_goals_achievable_at_layer_interval(layer + 1) &&
-            are_goals_achievable_at_layer_smt(layer + 1)) {
+            are_goals_achievable_at_layer_interval(layer + 1)) {
             Logger::instance().verbose("All " + std::to_string(action_layers_.back().size()) +
                                       "/" + std::to_string(problem_.actions().size()) +
-                                      " actions reachable and goals jointly achievable - early termination at layer " +
+                                      " actions reachable and goals achievable - early termination at layer " +
                                       std::to_string(layer + 1));
             break;
         }
@@ -1551,7 +1547,10 @@ int NumericRelaxedPlanningGraph::get_minimum_steps_lower_bound() const {
 
     int num_layers = static_cast<int>(layer_states_.size());
 
-    // First pass: interval-based binary search for a quick lower bound.
+    // The first layer at which every goal, checked on its own, can hold
+    // (binary search over the layers). Goals are not checked together, so
+    // when they depend on each other (c1 >= c0 + 1, c2 >= c1 + 1, ...) the
+    // bound can be well below the number of steps a plan needs.
     int interval_lb = 0;
     {
         int left = 0, right = num_layers - 1;
@@ -1567,32 +1566,7 @@ int NumericRelaxedPlanningGraph::get_minimum_steps_lower_bound() const {
         }
     }
 
-    // Second pass: refine with Z3 joint goal check.
-    // The interval checker evaluates each goal condition independently and can
-    // be over-optimistic for conjunctive goals (e.g., c17 >= c16+1 >= ... >= c0+17
-    // is individually satisfiable per condition at layer 2, but jointly requires
-    // layer 6+). The Z3 check evaluates all goals simultaneously against the
-    // per-fluent box constraints at each layer.
-    //
-    // Scan forward from the interval-based lb. At pre-widening layers, the Z3
-    // check may correctly say UNSAT. At/after widening layers, it will say SAT
-    // (since ±inf bounds trivially satisfy anything).
-    int smt_lb = interval_lb;
-    for (int layer = interval_lb; layer < num_layers; ++layer) {
-        if (are_goals_achievable_at_layer_smt(layer)) {
-            smt_lb = layer;
-            break;
-        }
-    }
-
-    if (smt_lb > interval_lb) {
-        Logger::instance().component(VerbosityLevel::INFO, "RPG.Numeric", {
-            {"lb refinement", std::to_string(interval_lb) + " → " + std::to_string(smt_lb) +
-                              " (Z3 joint goal check)"}
-        });
-    }
-
-    return smt_lb;
+    return interval_lb;
 }
 
 // ============================================================================

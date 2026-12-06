@@ -125,17 +125,14 @@ selected by `--smt-rpg-checker`:
   layer's box constraints plus the precondition. Needed when several
   numeric variables are correlated in ways per-fluent boxes can't capture.
 
-That same gap between "correct per-variable" and "correct jointly" is why
-**lower bound computation gets a second pass**: `evaluate_formula_interval`
-checks each goal condition independently, which can be over-optimistic for
-a conjunctive goal with cross-variable dependencies — the class comment's
-example is a chain like `c17 >= c16+1 >= ... >= c0+17`, individually
-satisfiable per-condition two layers earlier than the whole conjunction
-actually is. `get_minimum_steps_lower_bound()` therefore binary-searches
-for a candidate layer using the cheap interval check, then scans forward
-from there re-checking with one **joint** Z3 query per layer (all goal
-conditions asserted together against that layer's box constraints) until
-it finds the layer the joint check actually agrees is achievable.
+**The lower bound checks each goal on its own.**
+`get_minimum_steps_lower_bound()` binary-searches for the first layer at
+which `evaluate_formula_interval` finds every goal condition satisfiable.
+The conditions are checked one at a time, so the bound can be well below
+the number of steps a plan needs when goals depend on each other: in a
+chain like `c17 >= c16+1 >= ... >= c0+17` each condition alone holds two
+layers in, long before the whole chain can. A low bound is still sound; the
+search just starts at a shorter horizon than it needs.
 
 ## Termination: how far the graph is allowed to stop early
 
@@ -145,8 +142,8 @@ fixpoint:
 - `Config::RPG::early_goal_termination` — stop as soon as the goals become
   achievable.
 - `set_stop_when_all_reachable(bool)` — stop once every action in the
-  problem has appeared in some layer *and* the goals are jointly
-  achievable.
+  problem has appeared in some layer *and* every goal condition, checked on
+  its own, can hold.
 
 `ActionPruningPass` disables both (`set_stop_when_all_reachable(false)`,
 and `early_goal_termination` defaults off) and always runs to a true
