@@ -66,8 +66,9 @@ on a real instance.
 The docs define each term where it first matters; this is the lookup table
 for when you meet one out of order.
 
-- **Achiever** — a ground action that can make a given fact true.
-  `AchieversAnalysis` precomputes, for every fact, its possible achievers;
+- **Achiever** — a ground action that may make a given condition true:
+  one that writes a fluent the condition reads. `AchieversAnalysis`
+  precomputes, for every condition, its achievers;
   goal-relevance pruning and the landmark analysis pass chain backward
   through this graph
   ([`preprocessing-and-strategy.md`](preprocessing-and-strategy.md)).

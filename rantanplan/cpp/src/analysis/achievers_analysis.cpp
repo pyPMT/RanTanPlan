@@ -17,7 +17,6 @@ AchieversAnalysis::AchieversAnalysis(const Problem& problem)
     rpg.build();
 
     RPGData data;
-    data.state_variable_bounds = rpg.get_state_variable_bounds();
     data.action_first_layers = rpg.get_action_first_layers();
     data.layer_count = static_cast<int>(rpg.get_layer_count());
 
@@ -38,7 +37,6 @@ AchieversAnalysis::AchieversAnalysis(const Problem& problem, RPGData rpg_data)
     : problem_(&problem) {
     Logger::instance().component(VerbosityLevel::INFO, "Achievers", {
         {"RPG", "pre-computed"},
-        {"bounds", std::to_string(rpg_data.state_variable_bounds.size())},
         {"layers", std::to_string(rpg_data.layer_count)}
     });
 
@@ -49,25 +47,17 @@ void AchieversAnalysis::initialize_from_rpg_data(const Problem& problem, RPGData
     auto& stats = Stats::instance();
     auto start_total = std::chrono::high_resolution_clock::now();
 
-    // Initialize SMT infrastructure
+    // Solver infrastructure for the initial-state evaluation
     ctx_ = std::make_unique<z3::context>();
     variable_factory_ = std::make_unique<Z3VariableFactory>(*ctx_);
     variable_factory_->set_problem(problem_);
     visitor_ = std::make_unique<GroundedEncodingVisitor>(*ctx_, problem_, variable_factory_.get());
-    persistent_solver_ = std::make_unique<z3::solver>(*ctx_);
 
     // Store RPG data
-    state_variable_bounds_ = std::move(rpg_data.state_variable_bounds);
     action_id_to_first_layer_ = std::move(rpg_data.action_first_layers);
     arpg_num_layers_ = rpg_data.layer_count;
 
-    stats.set("achievers_analysis.state_variable_bounds_count",
-              static_cast<double>(state_variable_bounds_.size()));
-
-    // Initialize persistent solver with bounds constraints
-    initialize_persistent_solver();
-
-    // Run semantic analysis
+    // Run the analysis
     auto start_analysis = std::chrono::high_resolution_clock::now();
     analyze(problem);
     auto end_analysis = std::chrono::high_resolution_clock::now();
@@ -80,7 +70,7 @@ void AchieversAnalysis::initialize_from_rpg_data(const Problem& problem, RPGData
     double total_time = std::chrono::duration<double>(end_total - start_total).count();
 
     Logger::instance().component(VerbosityLevel::INFO, "Achievers", {
-        {"semantic", std::to_string(analysis_time) + "s"},
+        {"analysis", std::to_string(analysis_time) + "s"},
         {"total", std::to_string(total_time) + "s"},
         {"mem", std::to_string(static_cast<int>(MemoryTracker::instance().get_current_memory_mb())) + "MB"}
     });
@@ -101,9 +91,6 @@ void AchieversAnalysis::clear() {
     // Invalidate cache
     all_conditions_cached_ = false;
     all_conditions_cache_.clear();
-
-    // Note: achiever_relevant_fluents_ and changed_bound_fluents_ are NOT
-    // cleared here — they persist across analyze() calls for incremental reuse.
 }
 
 void AchieversAnalysis::analyze(const Problem& problem) {
@@ -124,8 +111,8 @@ void AchieversAnalysis::analyze(const Problem& problem) {
     stats.set("achievers_analysis.total_goal_conditions", goal_conditions_.size());
     stats.set("achievers_analysis.total_actions", problem.actions().size());
 
-    // Perform semantic achiever analysis using SMT
-    analyze_semantic_achievers();
+    // Find the achievers of every condition
+    analyze_achievers();
 
     compute_init_satisfied(problem);
 }
@@ -206,9 +193,8 @@ void AchieversAnalysis::process_goal_conditions(const Goal& goal) {
 }
 
 // Extract literals from CNF expressions for precondition analysis.
-// Since we use semantic SMT-based analysis for achievers, we can handle disjunctions
-// naturally by preserving OR expressions as single literals. The SMT solver will
-// properly evaluate disjunctive conditions without needing to split them.
+// Disjunctions stay whole, as single literals: an action achieves one if it
+// writes a fluent that any of its disjuncts reads.
 void AchieversAnalysis::extract_cnf_literals(ExprID eid, std::vector<ExprID>& literals) {
     const auto& pool = problem_->pool();
     if (pool.is_and(eid)) {
@@ -234,13 +220,8 @@ const std::unordered_set<Action>& AchieversAnalysis::get_actions_requiring_preco
 }
 
 
-void AchieversAnalysis::analyze_semantic_achievers() {
+void AchieversAnalysis::analyze_achievers() {
     auto& stats = Stats::instance();
-    z3_query_count_ = 0;
-
-    bool incremental = !achiever_relevant_fluents_.empty();
-    size_t cache_skip_count = 0;
-    size_t cache_adopt_count = 0;
 
     // Get all conditions from preconditions and goals (both Boolean and numeric)
     std::unordered_set<ExprID> all_conditions;
@@ -266,109 +247,40 @@ void AchieversAnalysis::analyze_semantic_achievers() {
 
     Logger::instance().component(VerbosityLevel::INFO, "Achievers", {
         {"conditions", std::to_string(all_conditions.size())},
-        {"actions", std::to_string(problem_->action_count())},
-        {"incremental", incremental ? "yes" : "no"}
+        {"actions", std::to_string(problem_->action_count())}
     });
 
-    // For each condition, check which actions can achieve it semantically
+    // An action achieves a condition if it writes a fluent the condition
+    // reads. It ignores the action's precondition, the value the effect
+    // writes and the fluents' bounds, so it keeps every action that can make
+    // the condition true, and some that cannot.
     for (ExprID condition_eid : all_conditions) {
         auto condition_fluents = collect_fluents_in_expression(condition_eid);
 
+        // A numeric condition whose fluents the collector does not find (it
+        // may miss nested fluents): every action that writes a fluent may
+        // achieve it.
+        bool any_writer = condition_fluents.empty() &&
+                          problem_->pool().is_function_application(condition_eid);
+
         for (const auto& action : problem_->actions()) {
             auto action_fluents = get_action_modified_fluents(action);
-
-            // For non-boolean conditions, always try SMT checking since fluent collection may miss nested fluents
-            bool should_test = !condition_fluents.empty() && fluent_sets_intersect(condition_fluents, action_fluents);
-
-            // For numeric conditions where fluent collection failed, still try if action has numeric effects
-            if (!should_test && problem_->pool().is_function_application(condition_eid) && condition_fluents.empty()) {
-                should_test = !action_fluents.empty();
-            }
-
-            if (!should_test) {
-                continue;
-            }
-
-            // --- Incremental cache logic ---
-            if (incremental) {
-                auto cond_it = achiever_relevant_fluents_.find(condition_eid);
-                bool was_achiever = false;
-                if (cond_it != achiever_relevant_fluents_.end()) {
-                    auto label_it = cond_it->second.find(action.label());
-                    was_achiever = (label_it != cond_it->second.end());
-
-                    if (was_achiever) {
-                        // Check if any relevant fluent's bounds changed
-                        bool needs_reverify = false;
-                        for (ExprID f : label_it->second) {
-                            if (changed_bound_fluents_.count(f)) {
-                                needs_reverify = true;
-                                break;
-                            }
-                        }
-
-                        if (!needs_reverify) {
-                            // Same bounds for all relevant fluents → adopt
-                            condition_to_achievers_[condition_eid].insert(action);
-                            action_to_achieved_conditions_[action].insert(condition_eid);
-                            ++cache_adopt_count;
-                            continue;
-                        }
-
-                        // Bounds changed → re-verify with Z3 (falls through)
-                    }
-                }
-
-                if (!was_achiever) {
-                    // Was UNSAT with wider bounds → still UNSAT
-                    ++cache_skip_count;
-                    continue;
-                }
-            }
-
-            // Z3 check (first run, or re-verification of previous achiever)
-            if (check_action_achieves_condition_with_pushpop(action, condition_eid)) {
+            bool achieves = any_writer
+                ? !action_fluents.empty()
+                : fluent_sets_intersect(condition_fluents, action_fluents);
+            if (achieves) {
                 condition_to_achievers_[condition_eid].insert(action);
                 action_to_achieved_conditions_[action].insert(condition_eid);
-                // Store relevant fluents for future incremental use
-                achiever_relevant_fluents_[condition_eid][action.label()] =
-                    collect_query_relevant_fluents(action, condition_eid);
-            } else if (incremental) {
-                // Was achiever but now UNSAT → remove from cache
-                achiever_relevant_fluents_[condition_eid].erase(action.label());
-            }
-        }
-    }
-
-    // Clean up empty entries in the relevant fluents cache
-    if (incremental) {
-        for (auto it = achiever_relevant_fluents_.begin();
-             it != achiever_relevant_fluents_.end(); ) {
-            if (it->second.empty()) {
-                it = achiever_relevant_fluents_.erase(it);
-            } else {
-                ++it;
             }
         }
     }
 
     // Record final statistics
-    stats.set("achievers_analysis.z3_queries_count", z3_query_count_);
-    stats.set("achievers_analysis.cache_skip_count", static_cast<double>(cache_skip_count));
-    stats.set("achievers_analysis.cache_adopt_count", static_cast<double>(cache_adopt_count));
     stats.set("achievers_analysis.total_conditions", condition_to_achievers_.size());
     stats.set("achievers_analysis.total_achievable_conditions",
               std::count_if(condition_to_achievers_.begin(), condition_to_achievers_.end(),
                            [](const auto& pair) { return !pair.second.empty(); }));
     stats.set("achievers_analysis.total_actions_with_achievers", action_to_achieved_conditions_.size());
-
-    if (incremental) {
-        Logger::instance().component(VerbosityLevel::INFO, "Achievers", {
-            {"cache_skips", std::to_string(cache_skip_count)},
-            {"cache_adopts", std::to_string(cache_adopt_count)},
-            {"z3_queries", std::to_string(z3_query_count_)}
-        });
-    }
 }
 
 const std::unordered_set<ExprID>& AchieversAnalysis::get_achieved_conditions(const Action& action) const {
@@ -454,185 +366,18 @@ bool AchieversAnalysis::fluent_sets_intersect(const std::unordered_set<ExprID>& 
     return false;
 }
 
-void AchieversAnalysis::initialize_persistent_solver() {
-    auto start = std::chrono::high_resolution_clock::now();
-    add_bounds_constraints_to_solver();
-    auto end = std::chrono::high_resolution_clock::now();
-    double init_time = std::chrono::duration<double>(end - start).count();
-
-    auto& stats = Stats::instance();
-    stats.set("achievers_analysis.solver_init_time_seconds", init_time);
-}
-
-void AchieversAnalysis::add_bounds_constraints_to_solver() {
-    // Add bounds constraints for all state variables in both timesteps
-    for (const auto& [fluent_eid, interval] : state_variable_bounds_) {
-        // Add bounds for current state (timestep 0)
-        z3::expr fluent_current = visitor_->convert_from_pool(fluent_eid, 0);
-        if (!std::isinf(interval.lower)) {
-            persistent_solver_->add(fluent_current >= variable_factory_->make_numeric_val(interval.lower));
-        }
-        if (!std::isinf(interval.upper)) {
-            persistent_solver_->add(fluent_current <= variable_factory_->make_numeric_val(interval.upper));
-        }
-
-        // Add bounds for next state (timestep 1)
-        z3::expr fluent_next = visitor_->convert_from_pool(fluent_eid, 1);
-        if (!std::isinf(interval.lower)) {
-            persistent_solver_->add(fluent_next >= variable_factory_->make_numeric_val(interval.lower));
-        }
-        if (!std::isinf(interval.upper)) {
-            persistent_solver_->add(fluent_next <= variable_factory_->make_numeric_val(interval.upper));
-        }
-    }
-}
-
-bool AchieversAnalysis::check_action_achieves_condition_with_pushpop(const Action& action, ExprID condition_eid) {
-    // Push a new solver scope
-    persistent_solver_->push();
-
-    // Step 1: Encode action effects
-    bool has_effects = false;
-    for (const auto& effect_wrapper : action.effects()) {
-        const EffectExpression& effect = effect_wrapper.effect_expression();
-
-        z3::expr fluent_current = visitor_->convert_from_pool(effect.fluent_id(), 0);
-        z3::expr fluent_next = visitor_->convert_from_pool(effect.fluent_id(), 1);
-        z3::expr value_z3 = visitor_->convert_from_pool(effect.value_id(), 0);
-
-        // Handle different effect kinds
-        z3::expr effect_constraint = ctx_->bool_val(true);
-        switch (effect.kind()) {
-            case EffectExpression::Kind::ASSIGN:
-                effect_constraint = (fluent_next == value_z3);
-                break;
-            case EffectExpression::Kind::INCREASE:
-                effect_constraint = (fluent_next == fluent_current + value_z3);
-                break;
-            case EffectExpression::Kind::DECREASE:
-                effect_constraint = (fluent_next == fluent_current - value_z3);
-                break;
-        }
-
-        // Handle conditional effects
-        if (effect.is_conditional()) {
-            z3::expr condition_z3 = visitor_->convert_from_pool(effect.condition_id(), 0);
-            effect_constraint = z3::implies(condition_z3, effect_constraint);
-        }
-
-        persistent_solver_->add(effect_constraint);
-        has_effects = true;
-    }
-
-    // If action has no effects, it cannot achieve anything
-    if (!has_effects) {
-        persistent_solver_->pop();
-        return false;
-    }
-
-    // Step 2: Encode action precondition — the action can only fire when
-    // its precondition holds.  Without this, we over-approximate: e.g.
-    // fly(city2, city2) would be reported as an achiever of "at city2"
-    // even though it can only fire when the plane is already at city2.
-    if (action.has_precondition()) {
-        z3::expr precond_z3 = visitor_->convert_from_pool(action.precondition_id(), 0);
-        persistent_solver_->add(precond_z3);
-    }
-
-    // Step 3: Add frame axioms for fluents not modified by this action
-    auto modified_fluents = get_action_modified_fluents(action);
-    auto condition_fluents = collect_fluents_in_expression(condition_eid);
-
-    for (ExprID fluent_eid : condition_fluents) {
-        if (!modified_fluents.contains(fluent_eid)) {
-            z3::expr fluent_current = visitor_->convert_from_pool(fluent_eid, 0);
-            z3::expr fluent_next = visitor_->convert_from_pool(fluent_eid, 1);
-            persistent_solver_->add(fluent_current == fluent_next);
-        }
-    }
-
-    // Step 4: Encode the transition requirement: condition becomes true
-    z3::expr condition_current = visitor_->convert_from_pool(condition_eid, 0);
-    z3::expr condition_next = visitor_->convert_from_pool(condition_eid, 1);
-
-    // The key requirement: condition is false at current state, true at next state
-    persistent_solver_->add(!condition_current);  // condition is currently false
-    persistent_solver_->add(condition_next);       // condition becomes true after action
-
-    // Step 5: Check if there exists such a transition
-    ++z3_query_count_;
-    z3::check_result result = persistent_solver_->check();
-
-    // Pop the solver scope to remove all constraints added for this query
-    persistent_solver_->pop();
-
-    return result == z3::sat;
-}
-
-std::unordered_set<ExprID> AchieversAnalysis::collect_query_relevant_fluents(
-        const Action& action, ExprID condition_eid) {
-    std::unordered_set<ExprID> relevant;
-
-    // Fluents in the condition expression
-    auto cond_fluents = collect_fluents_in_expression(condition_eid);
-    relevant.insert(cond_fluents.begin(), cond_fluents.end());
-
-    // Fluents in action effects: assigned fluent + value expression + conditional effect condition
-    for (const auto& effect_wrapper : action.effects()) {
-        const EffectExpression& effect = effect_wrapper.effect_expression();
-        if (effect.fluent_id().valid()) {
-            relevant.insert(effect.fluent_id());
-        }
-        auto val_fluents = collect_fluents_in_expression(effect.value_id());
-        relevant.insert(val_fluents.begin(), val_fluents.end());
-        if (effect.is_conditional()) {
-            auto ce_fluents = collect_fluents_in_expression(effect.condition_id());
-            relevant.insert(ce_fluents.begin(), ce_fluents.end());
-        }
-    }
-
-    // Fluents in action precondition
-    if (action.has_precondition()) {
-        auto prec_fluents = collect_fluents_in_expression(action.precondition_id());
-        relevant.insert(prec_fluents.begin(), prec_fluents.end());
-    }
-
-    return relevant;
-}
-
 void AchieversAnalysis::update(const Problem& new_problem, RPGData new_rpg_data) {
     auto start_total = std::chrono::high_resolution_clock::now();
 
-    // 1. Compute which fluent bounds changed
-    changed_bound_fluents_.clear();
-    for (const auto& [eid, new_iv] : new_rpg_data.state_variable_bounds) {
-        auto it = state_variable_bounds_.find(eid);
-        if (it == state_variable_bounds_.end() || it->second != new_iv) {
-            changed_bound_fluents_.insert(eid);
-        }
-    }
-    for (const auto& [eid, old_iv] : state_variable_bounds_) {
-        if (!new_rpg_data.state_variable_bounds.count(eid)) {
-            changed_bound_fluents_.insert(eid);
-        }
-    }
-
-    Logger::instance().component(VerbosityLevel::INFO, "Achievers", {
-        {"mode", "incremental"},
-        {"changed_bounds", std::to_string(changed_bound_fluents_.size())},
-        {"cached_achiever_conditions", std::to_string(achiever_relevant_fluents_.size())}
-    });
-
-    // 2. Update stored state
+    // 1. Update stored state
     problem_ = &new_problem;
-    state_variable_bounds_ = std::move(new_rpg_data.state_variable_bounds);
     action_id_to_first_layer_ = std::move(new_rpg_data.action_first_layers);
     arpg_num_layers_ = new_rpg_data.layer_count;
 
-    // 3. Recreate SMT infrastructure (new bounds → new solver)
-    //    Destroy in reverse dependency order to avoid use-after-free:
-    //    solver depends on context, visitor depends on context + factory.
-    persistent_solver_.reset();
+    // 2. Recreate the solver infrastructure for the new problem (the
+    //    initial-state evaluation encodes against it). Destroy in reverse
+    //    dependency order to avoid use-after-free: the visitor depends on
+    //    the context and the factory.
     visitor_.reset();
     variable_factory_.reset();
     ctx_.reset();
@@ -640,20 +385,13 @@ void AchieversAnalysis::update(const Problem& new_problem, RPGData new_rpg_data)
     variable_factory_ = std::make_unique<Z3VariableFactory>(*ctx_);
     variable_factory_->set_problem(problem_);
     visitor_ = std::make_unique<GroundedEncodingVisitor>(*ctx_, problem_, variable_factory_.get());
-    persistent_solver_ = std::make_unique<z3::solver>(*ctx_);
-    initialize_persistent_solver();
 
-    // 4. Re-analyze: analyze() rebuilds precondition/condition maps (cheap),
-    //    then analyze_semantic_achievers() takes the incremental path because
-    //    achiever_relevant_fluents_ is populated.
+    // 3. Re-analyze the new problem
     auto start_analysis = std::chrono::high_resolution_clock::now();
     analyze(new_problem);
     auto end_analysis = std::chrono::high_resolution_clock::now();
 
     double analysis_time = std::chrono::duration<double>(end_analysis - start_analysis).count();
-
-    // 5. Clear transient state
-    changed_bound_fluents_.clear();
 
     auto end_total = std::chrono::high_resolution_clock::now();
     double total_time = std::chrono::duration<double>(end_total - start_total).count();
@@ -663,7 +401,7 @@ void AchieversAnalysis::update(const Problem& new_problem, RPGData new_rpg_data)
     stats.set("achievers_analysis.semantic_analysis_time_seconds", analysis_time);
 
     Logger::instance().component(VerbosityLevel::INFO, "Achievers", {
-        {"update_semantic", std::to_string(analysis_time) + "s"},
+        {"update_analysis", std::to_string(analysis_time) + "s"},
         {"update_total", std::to_string(total_time) + "s"},
         {"mem", std::to_string(static_cast<int>(MemoryTracker::instance().get_current_memory_mb())) + "MB"}
     });
@@ -694,12 +432,12 @@ void AchieversAnalysis::print_analysis() const {
     }
 
     // Print achievements analysis
-    std::cout << "\n2. ACHIEVED CONDITIONS ANALYSIS (Semantic SMT-based: Boolean + Numeric)" << std::endl;
+    std::cout << "\n2. ACHIEVED CONDITIONS ANALYSIS (actions that write a fluent of the condition)" << std::endl;
     std::cout << "Mapping actions to conditions they achieve:" << std::endl;
     std::cout << std::endl;
 
     if (action_to_achieved_conditions_.empty()) {
-        std::cout << "No semantically achieved conditions found." << std::endl;
+        std::cout << "No achieved conditions found." << std::endl;
     } else {
         for (const auto& [action, achieved_conditions] : action_to_achieved_conditions_) {
             std::cout << "Action: " << action.name() << std::endl;
@@ -715,7 +453,7 @@ void AchieversAnalysis::print_analysis() const {
     }
 
     // Print achievers analysis (reverse mapping)
-    std::cout << "\n3. ACHIEVERS ANALYSIS (Semantic SMT-based: Boolean + Numeric)" << std::endl;
+    std::cout << "\n3. ACHIEVERS ANALYSIS (actions that write a fluent of the condition)" << std::endl;
     std::cout << "Mapping conditions to actions that can achieve them:" << std::endl;
     std::cout << std::endl;
 

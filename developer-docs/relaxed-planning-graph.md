@@ -147,9 +147,9 @@ and `early_goal_termination` defaults off) and always runs to a true
 fixpoint. The reason is in the class's own header comment: stopping early
 gives a sound lower bound and a valid unsolvability check, but the
 *variable bounds* at an early-terminated layer aren't necessarily the
-tightest ones ever reachable — and `AchieversAnalysis` and the SDAC cost
-lower bounds both need the tightest bounds available, not just "tight
-enough to answer one question."
+tightest ones ever reachable — and the published state-constraint bounds
+and the SDAC cost lower bounds both need the tightest bounds available, not
+just "tight enough to answer one question."
 
 ## How `ActionPruningPass` actually uses it
 
@@ -160,7 +160,7 @@ flowchart TD
     B -->|yes| D["lower_bound = max(lower_bound, get_minimum_steps_lower_bound())"]
     D --> E["get_state_variable_bounds() → state-constraint bounds<br/>+ conservation-law discovery"]
     E --> F["get_removable_action_indices() → forward-prune RPG-unreachable actions"]
-    F --> G["AchieversAnalysis::update()<br/>using action_first_layers / bounds"]
+    F --> G["AchieversAnalysis::update()<br/>using action_first_layers"]
     G --> H{any action removed<br/>by goal-relevance?}
     H -->|yes, and under iteration limit| A
     H -->|no — fixpoint| I["evaluate_interval() at final layer<br/>→ SDAC cost lower bounds"]

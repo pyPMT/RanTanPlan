@@ -47,7 +47,7 @@
  *   2. set_stop_when_all_reachable(true): stop when all actions are reachable
  *      AND every goal, checked on its own, can hold.
  * Disabling both runs to true fixpoint (needed for sound variable bounds
- * in AchieversAnalysis and cost lower bounds).
+ * in the state constraints and cost lower bounds).
  */
 
 namespace rantanplan {
@@ -212,7 +212,7 @@ public:
      * (booleans with TRUE_ONLY or BOTH get interval [1,1]; FALSE_ONLY
      * are omitted since they contribute no constraint).
      *
-     * Format matches what AchieversAnalysis expects for SMT bound constraints.
+     * ActionPruningPass tightens them and publishes them as state constraints.
      */
     std::unordered_map<ExprID, Interval> get_state_variable_bounds() const;
 

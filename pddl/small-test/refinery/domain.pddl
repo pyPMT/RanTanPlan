@@ -10,22 +10,16 @@
 ;; consumes the intermediate to deliver the product. Stage 1 actions
 ;; serialize on combined-oil; stage 2 actions parallelize per product.
 ;;
-;; Two structural properties matter for RantanPlan:
-;;
-;; 1. Goal-relevance BFS reachability. Every step
+;; Goal-relevance reachability matters for RantanPlan. Every step
 ;;       setup -> start-operating -> stop-operating
 ;;                                -> send-to-consolidator -> stage1-refine
 ;;                                -> stage2-refine
-;;    is gated by an explicit Boolean precondition or numeric guard
-;;    that the BFS can follow. The full chain survives pruning.
-;;
-;; 2. Value-expression cascade hook. The auxiliary action calibrate(?r)
-;;    sets calibration(?r), which is read only inside start-operating's
-;;    effect value `(+ (capacity ?r) (calibration ?r))`. No precondition
-;;    or goal references calibration, so the BFS cannot reach calibrate.
-;;    Iteration 1 prunes all calibrate(?r); iteration 2's RPG sees
-;;    calibration(?r) collapse to 0 and downstream output and
-;;    combined-oil bounds tighten; achievers re-verification fires.
+;; is gated by an explicit Boolean precondition or numeric guard that
+;; the BFS can follow, so the full chain survives pruning. The auxiliary
+;; action calibrate(?r) sets calibration(?r), which is read only inside
+;; start-operating's effect value `(+ (capacity ?r) (calibration ?r))`;
+;; goal relevance keeps it too, as it keeps every action that writes a
+;; fluent a relevant action's effect reads.
 ;;
 ;; The plan structure with this domain typically consists of multiple
 ;; shifts of (start, send, stop) interleaved with stage1-refine actions,
@@ -47,7 +41,7 @@
   (:functions
     (output ?r - refinery)
     (capacity ?r - refinery)         ; static
-    (calibration ?r - refinery)      ; AUX: BFS-blind cascade hook
+    (calibration ?r - refinery)
     (combined-oil)
     (intermediate-amount ?p - product)
     (demand ?p - product)            ; static
@@ -59,7 +53,7 @@
     :precondition (not (online ?r))
     :effect (online ?r))
 
-  ;; AUX: BFS-blind. Pruned in iter 1.
+  ;; Set a refinery's calibration, which start-operating adds to its output.
   (:action calibrate
     :parameters (?r - refinery)
     :effect (assign (calibration ?r) 10))

@@ -38,8 +38,7 @@ namespace rantanplan {
  * free to co-schedule them, even though the oracle reports CHECK2_HAPPEN: the
  * parallel happening evaluates v at the pre-state while a serialisation lets
  * accelerate's write flow into go_north_east's delta. A debug assertion over
- * pddl/test found the same shape in five domains (fo-sailing, refinery,
- * obj-logistics, incremental-cascade, incremental-cascade-3).
+ * pddl/test found the same shape in fo-sailing, refinery and obj-logistics.
  *
  * Widening is the safe direction: a larger footprint means more pairs reach the
  * oracle and none are skipped, so it can cost time but not soundness.
