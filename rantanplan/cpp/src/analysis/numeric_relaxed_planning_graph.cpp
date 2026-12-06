@@ -129,19 +129,11 @@ bool NumericRelaxedPlanningGraph::LayerState::operator==(const LayerState& other
 
 NumericRelaxedPlanningGraph::NumericRelaxedPlanningGraph(const Problem& problem)
     : problem_(problem),
-      ctx_(),
-      variable_factory_(ctx_),
-      grounded_visitor_(ctx_, &problem, &variable_factory_),
       widening_threshold_(Config::instance().rpg.widening_threshold),
       max_layers_(Config::instance().planner.max_steps),  // Read from config
       stop_when_all_reachable_(true),
       build_time_ms_(0.0),
-      total_smt_queries_(0),
-      total_applicability_checks_(0),
       total_interval_checks_(0) {
-
-    // Silence Z3 output from RPG's internal queries
-    ctx_.set("verbose", 0);
 
     // Build EPC index for efficient effect lookup
     build_epc_index();
@@ -350,7 +342,7 @@ bool NumericRelaxedPlanningGraph::build() {
     // means the limit stopped it.
     int layer = 0;
     for (; layer < max_layers_; ++layer) {
-        // Compute applicable actions using SMT-based checking
+        // Compute applicable actions (interval checks)
         std::vector<const Action*> applicable_actions = compute_applicable_actions(layer);
 
         // If no actions are applicable and we've already built at least one layer, we're done
@@ -456,8 +448,6 @@ bool NumericRelaxedPlanningGraph::build() {
 
     // Record to Stats
     Stats::instance().set("rpg.numeric.total_layers", layer_states_.size());
-    Stats::instance().set("rpg.numeric.smt_queries", total_smt_queries_);
-    Stats::instance().set("rpg.numeric.applicability_checks", total_applicability_checks_);
     Stats::instance().set("rpg.numeric.interval_checks", total_interval_checks_);
     Stats::instance().set("rpg.numeric.total_actions", total_actions);
     Stats::instance().set("rpg.numeric.reachable_actions", reachable_actions);
@@ -477,9 +467,6 @@ bool NumericRelaxedPlanningGraph::build() {
     if (goals_reachable) {
         int lower_bound = get_minimum_steps_lower_bound();
         log_fields.push_back({"lower bound", std::to_string(lower_bound)});
-    }
-    if (total_smt_queries_ > 0) {
-        log_fields.push_back({"SMT queries", std::to_string(total_smt_queries_)});
     }
     log_fields.push_back({"mem", std::to_string(static_cast<int>(memory_used)) + "MB"});
     log_fields.push_back({"goals", goals_reachable ? "REACHABLE" : "UNREACHABLE"});
@@ -1044,10 +1031,6 @@ void NumericRelaxedPlanningGraph::precompute_freezes() {
 // ============================================================================
 
 std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actions(int layer) const {
-    return compute_applicable_actions_individual(layer);
-}
-
-std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actions_individual(int layer) const {
     std::vector<const Action*> applicable_actions;
 
     // For each action, check whether its precondition can hold in the layer's state
@@ -1058,130 +1041,10 @@ std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actio
     }
 
     Logger::instance().debug("  Found " + std::to_string(applicable_actions.size()) +
-                            " applicable actions at layer " + std::to_string(layer) + " (individual queries)");
+                            " applicable actions at layer " + std::to_string(layer));
 
     return applicable_actions;
 }
-
-std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actions_batch(int layer) const {
-    std::vector<const Action*> applicable_actions;
-
-    // Create a fresh solver for this query
-    z3::solver solver(ctx_);
-
-
-    // Add layer state constraints
-    add_layer_constraints(solver, layer);
-
-    // Create action variables and add implication constraints
-    std::unordered_map<std::string, const Action*> action_map;
-    z3::expr_vector action_vars(ctx_);
-
-    for (const Action& action : problem_.actions()) {
-        std::string action_var_name = "action_" + action.name() + "_" + std::to_string(layer);
-        z3::expr action_var = ctx_.bool_const(action_var_name.c_str());
-        action_vars.push_back(action_var);
-        action_map[action_var_name] = &action;
-
-        // action_var → precondition (vacuously true if no precondition)
-        if (action.has_precondition()) {
-            z3::expr precondition = grounded_visitor_.convert_from_pool(action.precondition_id(), layer);
-            solver.add(z3::implies(action_var, precondition));
-        }
-    }
-
-    // Check satisfiability
-    total_smt_queries_++;
-    if (solver.check() == z3::sat) {
-        z3::model model = solver.get_model();
-
-        // Extract which actions are applicable
-        for (unsigned i = 0; i < action_vars.size(); ++i) {
-            z3::expr action_var = action_vars[i];
-            z3::expr val = model.eval(action_var, true);
-
-            if (val.is_true()) {
-                std::string var_name = action_var.to_string();
-                auto it = action_map.find(var_name);
-                if (it != action_map.end()) {
-                    applicable_actions.push_back(it->second);
-                }
-            }
-        }
-    }
-
-    Logger::instance().debug("  Found " + std::to_string(applicable_actions.size()) +
-                            " applicable actions at layer " + std::to_string(layer) + " (batch query)");
-
-    return applicable_actions;
-}
-
-// ============================================================================
-// PRIVATE METHODS - SMT Constraint Building
-// ============================================================================
-
-void NumericRelaxedPlanningGraph::add_layer_constraints(z3::solver& solver, int layer) const {
-    add_boolean_constraints(solver, layer);
-    add_numeric_constraints(solver, layer);
-
-    // Object fluent value set constraints
-    const auto& layer_state = layer_states_[layer];
-    for (const auto& [fluent_id, values] : layer_state.object_value_sets) {
-        if (values.empty()) continue;
-        ExprID fluent_eid = problem_.grounded_fluent(fluent_id);
-        z3::expr fluent_z3 = grounded_visitor_.convert_from_pool(fluent_eid, layer);
-        z3::expr_vector valid(ctx_);
-        for (int v : values) {
-            valid.push_back(fluent_z3 == ctx_.int_val(v));
-        }
-        solver.add(z3::mk_or(valid));
-    }
-}
-
-void NumericRelaxedPlanningGraph::add_boolean_constraints(z3::solver& solver, int layer) const {
-    const auto& layer_state = layer_states_[layer];
-
-    // For each Boolean fluent, add constraints based on its reachability state
-    for (const auto& [fluent_id, reach] : layer_state.boolean_reachability) {
-        ExprID fluent_eid = problem_.grounded_fluent(fluent_id);
-        z3::expr fluent_z3 = grounded_visitor_.convert_from_pool(fluent_eid, layer);
-
-        // Add constraints based on reachability state
-        switch (reach) {
-            case BooleanReachability::FALSE_ONLY:
-                // Fluent must be false
-                solver.add(!fluent_z3);
-                break;
-
-            case BooleanReachability::TRUE_ONLY:
-                // Fluent must be true
-                solver.add(fluent_z3);
-                break;
-
-            case BooleanReachability::BOTH:
-                // Fluent can be either true or false - no constraint needed
-                break;
-        }
-    }
-}
-
-void NumericRelaxedPlanningGraph::add_numeric_constraints(z3::solver& solver, int layer) const {
-    const auto& layer_state = layer_states_[layer];
-
-    // For each numeric fluent, add bound constraints (skip infinite bounds)
-    for (const auto& [fluent_id, bounds] : layer_state.numeric_bounds) {
-        ExprID fluent_eid = problem_.grounded_fluent(fluent_id);
-        z3::expr fluent_z3 = grounded_visitor_.convert_from_pool(fluent_eid, layer);
-
-        if (!std::isinf(bounds.lower)) {
-            solver.add(fluent_z3 >= variable_factory_.real_val(bounds.lower));
-        }
-        if (!std::isinf(bounds.upper)) {
-            solver.add(fluent_z3 <= variable_factory_.real_val(bounds.upper));
-        }
-    }
-}
-
 
 // ============================================================================
 // PRIVATE METHODS - Interval-Based Formula Evaluation
@@ -1385,45 +1248,6 @@ bool NumericRelaxedPlanningGraph::are_goals_achievable_at_layer_interval(int lay
             return false;
     }
     return true;
-}
-
-double NumericRelaxedPlanningGraph::extract_numeric_value(const z3::expr& z3_value) const {
-    // Handle different Z3 value types
-    if (z3_value.is_numeral()) {
-        // Try to get as integer first
-        int int_val;
-        if (z3_value.is_int() && z3_value.is_numeral_i(int_val)) {
-            return static_cast<double>(int_val);
-        }
-
-        // Try to get as rational
-        if (z3_value.is_real()) {
-            // Get numerator and denominator
-            std::string val_str = z3_value.to_string();
-
-            // Simple parsing for now - Z3 returns rationals as "num/den" or decimals
-            size_t slash_pos = val_str.find('/');
-            if (slash_pos != std::string::npos) {
-                // Rational: parse num and den
-                double num = std::stod(val_str.substr(0, slash_pos));
-                double den = std::stod(val_str.substr(slash_pos + 1));
-                return num / den;
-            } else {
-                // Decimal or integer
-                return std::stod(val_str);
-            }
-        }
-    }
-
-    // Fallback: try to parse string representation
-    std::string val_str = z3_value.to_string();
-    try {
-        return std::stod(val_str);
-    } catch (...) {
-        std::cerr << "Warning: Could not extract numeric value from Z3 expression: "
-                  << val_str << std::endl;
-        return 0.0;
-    }
 }
 
 // ============================================================================
@@ -1634,8 +1458,6 @@ void NumericRelaxedPlanningGraph::print_statistics() const {
     std::cout << "\n=== Numeric Relaxed Planning Graph Statistics ===" << std::endl;
     std::cout << "Build time: " << build_time_ms_ << " ms" << std::endl;
     std::cout << "Total layers: " << layer_states_.size() << std::endl;
-    std::cout << "Total SMT queries: " << total_smt_queries_ << std::endl;
-    std::cout << "Total applicability checks: " << total_applicability_checks_ << std::endl;
     std::cout << "Total interval checks: " << total_interval_checks_ << std::endl;
 
     if (!layer_states_.empty()) {

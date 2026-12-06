@@ -3,10 +3,7 @@
 #include "../problem/problem.hpp"
 #include "../problem/action.hpp"
 #include "../problem/effect_expression.hpp"
-#include "../z3core/z3_variable_factory.hpp"
-#include "../z3core/grounded_encoding_visitor.hpp"
 #include "../config/config.hpp"
-#include <z3++.h>
 
 #include <vector>
 #include <unordered_map>
@@ -17,7 +14,7 @@
 
 /**
  * @file numeric_relaxed_planning_graph.hpp
- * @brief Numeric Relaxed Planning Graph with hybrid interval/SMT architecture
+ * @brief Numeric Relaxed Planning Graph over intervals
  *
  * Layer-by-layer delete-relaxed planning graph:
  *
@@ -81,7 +78,7 @@ public:
     /**
      * @brief 3-valued result for interval-based formula evaluation.
      *
-     * Used by the interval checker (non-Z3) to determine if a formula
+     * Used by the interval checker to determine if a formula
      * is satisfiable given box constraints (independent per-fluent bounds).
      */
     enum class FormulaResult {
@@ -158,7 +155,7 @@ public:
     explicit NumericRelaxedPlanningGraph(const Problem& problem);
     ~NumericRelaxedPlanningGraph() = default;
 
-    // Disable copying (Z3 context is not copyable)
+    // Not copied: a graph holds every layer it builds
     NumericRelaxedPlanningGraph(const NumericRelaxedPlanningGraph&) = delete;
     NumericRelaxedPlanningGraph& operator=(const NumericRelaxedPlanningGraph&) = delete;
 
@@ -278,12 +275,8 @@ private:
     std::unordered_set<int> object_fluent_ids_;
 
     // ========================================================================
-    // MEMBER VARIABLES - Z3 Infrastructure
+    // MEMBER VARIABLES - Effect Index
     // ========================================================================
-
-    mutable z3::context ctx_;              // Owned Z3 context (mutable: Z3 API is not const-correct)
-    Z3VariableFactory variable_factory_;   // Z3 variable management per layer
-    mutable GroundedEncodingVisitor grounded_visitor_;  // ExprID -> z3::expr (mutable for const methods)
 
     // Maps each fluent to the actions/effects that can modify it
     // Enables O(effects_for_fluent) lookup instead of O(all_actions * all_effects)
@@ -327,8 +320,6 @@ private:
     // ========================================================================
 
     mutable double build_time_ms_;
-    mutable size_t total_smt_queries_;
-    mutable size_t total_applicability_checks_;
     mutable size_t total_interval_checks_;
 
     // ========================================================================
@@ -383,25 +374,10 @@ private:
     // ========================================================================
 
     /**
-     * @brief Compute which actions are applicable at current layer (SMT-based)
-     *
-     * For each action:
-     * - Build SMT query with layer state constraints
-     * - Add action precondition
-     * - Check satisfiability
-     * - If SAT, action is applicable
+     * @brief Compute which actions are applicable at a layer: those whose
+     * precondition the interval checker does not rule out.
      */
     std::vector<const Action*> compute_applicable_actions(int layer) const;
-
-    /**
-     * @brief Compute applicable actions individually (one query per action)
-     */
-    std::vector<const Action*> compute_applicable_actions_individual(int layer) const;
-
-    /**
-     * @brief Compute applicable actions in batch (one query with action variables)
-     */
-    std::vector<const Action*> compute_applicable_actions_batch(int layer) const;
 
     // ========================================================================
     // PRIVATE METHODS - Interval-Based Formula Evaluation
@@ -416,8 +392,9 @@ private:
      *   - AND/OR/NOT/IMPLIES: compose with 3-valued logic
      *
      * Sound over-approximation: never returns ALWAYS_FALSE when the formula
-     * is actually satisfiable. May return UNKNOWN when Z3 would prove UNSAT
-     * (only for joint multi-variable numeric constraints).
+     * is actually satisfiable. May return UNKNOWN for a formula that no
+     * assignment within the boxes satisfies: relations between fluents are
+     * not tracked.
      */
     FormulaResult evaluate_formula_interval(ExprID eid, int layer) const;
 
@@ -566,38 +543,6 @@ private:
      * @brief Get fluent ID from ExprID (for indexing)
      */
     int find_grounded_fluent_id(ExprID fluent_eid) const;
-
-    // ========================================================================
-    // PRIVATE METHODS - SMT Constraint Building
-    // ========================================================================
-
-    /**
-     * @brief Add layer state constraints to Z3 optimizer
-     *
-     * Adds constraints for:
-     * - Boolean reachability (for each Boolean fluent based on its state)
-     * - Numeric bounds (for each numeric fluent)
-     */
-    void add_layer_constraints(z3::solver& solver, int layer) const;
-
-    /**
-     * @brief Add Boolean reachability constraints
-     */
-    void add_boolean_constraints(z3::solver& solver, int layer) const;
-
-    /**
-     * @brief Add numeric bounds constraints
-     */
-    void add_numeric_constraints(z3::solver& solver, int layer) const;
-
-    /**
-     * @brief Extract numeric value from Z3 model
-     *
-     * Converts Z3 expression (int, real, fraction) to double.
-     * Note: Exact conversion strategy for fractions and algebraic numbers is TBD.
-     * Currently assumes Z3 returns decimal approximation.
-     */
-    double extract_numeric_value(const z3::expr& z3_value) const;
 
     // ========================================================================
     // PRIVATE METHODS - Utilities
