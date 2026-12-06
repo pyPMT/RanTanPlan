@@ -42,7 +42,6 @@ class _RantanPlanBase(Engine):
         self._symmetries = options.get('symmetries', False)
         self._stats_file = options.get('stats_file')
         self._no_cnf_normalization = options.get('no_cnf_normalization', False)
-        self._smt_rpg_checker = options.get('smt_rpg_checker', False)
         self._no_goal_relevance = options.get('no_goal_relevance', False)
         self._horizon_schedule = options.get('horizon_schedule')
         self._log_file = options.get('log_file')
@@ -211,8 +210,6 @@ class _RantanPlanBase(Engine):
             command.append("--no-persist-clauses")
         if self._symmetries:
             command.append("--symmetries")
-        if self._smt_rpg_checker:
-            command.append("--smt-rpg-checker")
         if self._no_goal_relevance:
             command.append("--no-goal-relevance")
         if self._no_cnf_normalization:

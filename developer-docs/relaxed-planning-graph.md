@@ -110,20 +110,17 @@ layer 2, where the goal `at(truck1, siteB)` first reaches `BOTH`. So
 the goal first became achievable, matching the pipeline-walkthrough example
 in [`architecture-overview.md`](architecture-overview.md).
 
-## Checking a formula against a layer: interval, or Z3 when asked
+## Checking a formula against a layer: intervals
 
-Two ways to answer "is this precondition/goal satisfied at layer *k*,"
-selected by `--smt-rpg-checker`:
-
-- **Interval (default)** — `evaluate_formula_interval()` walks the
-  condition tree and returns one of three outcomes: `ALWAYS_TRUE` (holds
-  for every point in every fluent's current box), `ALWAYS_FALSE`
-  (provably can't hold — safe to prune), or `UNKNOWN` (might hold for some
-  point in the box, treated as "assume satisfiable," the sound
-  over-approximation direction). Fast — no solver call.
-- **Z3 (`--smt-rpg-checker`)** — one SAT query per action, asserting the
-  layer's box constraints plus the precondition. Needed when several
-  numeric variables are correlated in ways per-fluent boxes can't capture.
+`evaluate_formula_interval()` answers "is this precondition/goal satisfied
+at layer *k*" by walking the condition tree and returning one of three
+outcomes: `ALWAYS_TRUE` (holds for every point in every fluent's current
+box), `ALWAYS_FALSE` (provably can't hold — safe to prune), or `UNKNOWN`
+(might hold for some point in the box, treated as "assume satisfiable,"
+the sound over-approximation direction). Fast — no solver call. Per-fluent
+boxes can't capture numeric variables that are correlated, so a formula
+that relates several fluents may come out `UNKNOWN` where no point
+satisfies it; that only lets the graph reach more, never less.
 
 **The lower bound checks each goal on its own.**
 `get_minimum_steps_lower_bound()` binary-searches for the first layer at

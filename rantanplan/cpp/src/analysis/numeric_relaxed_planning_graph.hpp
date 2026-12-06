@@ -28,9 +28,8 @@
  *   branch is evaluated as an interval; layer result is convex union of all
  *   branches including persistence. No Z3 calls for bound propagation.
  *
- * - Action applicability / goal checks: by default, interval-based 3-valued
- *   formula evaluation. --smt-rpg-checker reverts to per-action Z3 SAT queries
- *   for cases where joint multi-variable constraints need exact reasoning.
+ * - Action applicability / goal checks: interval-based 3-valued formula
+ *   evaluation, one formula at a time.
  *
  * - Directional widening: per-fluent, per-side expansion counters. After
  *   widening_threshold (default 100, configurable via --widening-threshold)
@@ -404,11 +403,6 @@ private:
      */
     std::vector<const Action*> compute_applicable_actions_batch(int layer) const;
 
-    /**
-     * @brief Check if single action is applicable at layer (SMT query)
-     */
-    bool is_action_applicable_smt(const Action& action, int layer) const;
-
     // ========================================================================
     // PRIVATE METHODS - Interval-Based Formula Evaluation
     // ========================================================================
@@ -443,18 +437,6 @@ private:
      * @brief Interval-based goal achievability check at a specific layer.
      */
     bool are_goals_achievable_at_layer_interval(int layer) const;
-
-    /**
-     * @brief Z3 joint goal achievability check at a specific layer.
-     *
-     * Creates a Z3 solver with per-fluent box constraints from the layer's
-     * numeric bounds and boolean reachability, then asserts ALL goal conditions
-     * simultaneously and checks satisfiability. This is more precise than the
-     * interval checker for conjunctive goals with cross-variable dependencies.
-     *
-     * Cost: 1 Z3 SAT query per call (sub-millisecond for typical problems).
-     */
-    bool are_goals_achievable_at_layer_smt(int layer) const;
 
     // ========================================================================
     // PRIVATE METHODS - Boolean Effect Propagation

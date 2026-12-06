@@ -35,7 +35,6 @@ public:
     struct RPG {
         bool enabled = true;            ///< Run NumericRPG preprocessing (lower bound + action removal)
         bool action_removal = true;     ///< Prune unreachable actions using RPG results
-        bool use_interval_checker = true; ///< Interval-based formula evaluator (--smt-rpg-checker reverts to Z3)
         /// Stop when goals become achievable (before fixpoint). Default false:
         /// early termination is unsound for action removal because later RPG layers
         /// may discover actions reachable only through over-approximated bounds.

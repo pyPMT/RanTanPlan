@@ -1050,13 +1050,9 @@ std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actio
 std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actions_individual(int layer) const {
     std::vector<const Action*> applicable_actions;
 
-    // For each action, check if its precondition is satisfiable given the layer state
-    bool use_interval = Config::instance().rpg.use_interval_checker;
+    // For each action, check whether its precondition can hold in the layer's state
     for (const Action& action : problem_.actions()) {
-        bool applicable = use_interval
-            ? is_action_applicable_interval(action, layer)
-            : is_action_applicable_smt(action, layer);
-        if (applicable) {
+        if (is_action_applicable_interval(action, layer)) {
             applicable_actions.push_back(&action);
         }
     }
@@ -1118,28 +1114,6 @@ std::vector<const Action*> NumericRelaxedPlanningGraph::compute_applicable_actio
                             " applicable actions at layer " + std::to_string(layer) + " (batch query)");
 
     return applicable_actions;
-}
-
-bool NumericRelaxedPlanningGraph::is_action_applicable_smt(const Action& action, int layer) const {
-    // Create a fresh solver for this query
-    z3::solver solver(ctx_);
-
-
-    // Add layer state constraints
-    add_layer_constraints(solver, layer);
-
-    // Add action precondition (vacuously true if no precondition)
-    if (action.has_precondition()) {
-        z3::expr precondition = grounded_visitor_.convert_from_pool(action.precondition_id(), layer);
-        solver.add(precondition);
-    }
-
-    // Check satisfiability
-    total_smt_queries_++;
-    total_applicability_checks_++;
-
-    z3::check_result result = solver.check();
-    return result == z3::sat;
 }
 
 // ============================================================================
@@ -1515,29 +1489,13 @@ bool NumericRelaxedPlanningGraph::are_all_actions_reachable() const {
 // QUERY METHODS - Goals
 // ============================================================================
 
-bool NumericRelaxedPlanningGraph::are_goals_achievable_at_layer_smt(int layer) const {
-    z3::solver solver(ctx_);
-
-    add_layer_constraints(solver, layer);
-    for (const Goal& goal : problem_.goals()) {
-        solver.add(grounded_visitor_.convert_from_pool(goal.goal_id(), layer));
-    }
-    total_smt_queries_++;
-    return solver.check() == z3::sat;
-}
-
 bool NumericRelaxedPlanningGraph::are_goals_achievable() const {
     if (layer_states_.empty()) {
         return false;
     }
 
     int final_layer = static_cast<int>(layer_states_.size()) - 1;
-
-    if (Config::instance().rpg.use_interval_checker) {
-        return are_goals_achievable_at_layer_interval(final_layer);
-    }
-
-    return are_goals_achievable_at_layer_smt(final_layer);
+    return are_goals_achievable_at_layer_interval(final_layer);
 }
 
 int NumericRelaxedPlanningGraph::get_minimum_steps_lower_bound() const {
