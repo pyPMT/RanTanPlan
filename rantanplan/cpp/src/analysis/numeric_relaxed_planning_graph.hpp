@@ -23,7 +23,7 @@
  *
  * - Numeric fluents: interval arithmetic for bound propagation. Each effect
  *   branch is evaluated as an interval; layer result is convex union of all
- *   branches including persistence. No Z3 calls for bound propagation.
+ *   branches including persistence.
  *
  * - Action applicability / goal checks: interval-based 3-valued formula
  *   evaluation, one formula at a time.
@@ -469,7 +469,7 @@ private:
     /**
      * @brief Compute numeric bounds for all numeric fluents at next layer
      *
-     * Uses interval arithmetic instead of Z3 optimize:
+     * Uses interval arithmetic:
      * For each numeric fluent, evaluates all applicable effects as intervals,
      * takes convex union with persistence, then applies directional widening.
      */
