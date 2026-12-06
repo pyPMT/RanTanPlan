@@ -131,7 +131,7 @@ std::vector<PartialBinding> BindingMatcher::find_bindings(const Action& action) 
     // Step 7: Filter by Pattern C object fluent equalities
     // (= (fluent1 ?x) (fluent2 ?y)) — check value set intersection.
     if (!obj_filters.empty() && obj_fluents_) {
-        bindings = filter_by_object_fluent_equality(bindings, obj_filters, action);
+        bindings = filter_by_object_fluent_equality(bindings, obj_filters);
     }
 
     // (Negated atom filtering removed — see Step 3 comment above.)
@@ -670,8 +670,7 @@ std::vector<PartialBinding> BindingMatcher::filter_by_negated_atoms(
 
 std::vector<PartialBinding> BindingMatcher::filter_by_object_fluent_equality(
     const std::vector<PartialBinding>& bindings,
-    const std::vector<ObjectFluentEqualityFilter>& filters,
-    const Action& action) const
+    const std::vector<ObjectFluentEqualityFilter>& filters) const
 {
     if (!obj_fluents_) return bindings;
 

@@ -15,8 +15,13 @@ int Graph::add_node() {
     return new_node;
 }
 
+/// True if `node` is the id of one of the graph's `n` nodes.
+static bool in_range(int node, size_t n) {
+    return node >= 0 && static_cast<size_t>(node) < n;
+}
+
 void Graph::add_edge(int source, int target) {
-    if (source < num_nodes() && target < num_nodes()) {
+    if (in_range(source, num_nodes()) && in_range(target, num_nodes())) {
         // Check if edge already exists to avoid duplicates
         auto& neighbours = adjacency_list_[source];
         if (std::find(neighbours.begin(), neighbours.end(), target) == neighbours.end()) {
@@ -26,7 +31,7 @@ void Graph::add_edge(int source, int target) {
 }
 
 bool Graph::has_edge(int source, int target) const {
-    if (source >= num_nodes() || target >= num_nodes()) {
+    if (!in_range(source, num_nodes()) || !in_range(target, num_nodes())) {
         return false;
     }
     
@@ -36,7 +41,7 @@ bool Graph::has_edge(int source, int target) const {
 
 const std::vector<int>& Graph::get_neighbours(int node) const {
     static const std::vector<int> empty_list;
-    if (node >= num_nodes()) {
+    if (!in_range(node, num_nodes())) {
         return empty_list;
     }
     return adjacency_list_[node];
@@ -100,7 +105,7 @@ std::vector<int> Graph::get_scc_mapping() const {
     if (!scc_computed_) {
         auto sccs = compute_strongly_connected_components();
         scc_mapping_.assign(num_nodes(), -1);
-        for (int scc_id = 0; scc_id < sccs.size(); ++scc_id) {
+        for (int scc_id = 0; scc_id < static_cast<int>(sccs.size()); ++scc_id) {
             for (int node : sccs[scc_id]) {
                 scc_mapping_[node] = scc_id;
             }

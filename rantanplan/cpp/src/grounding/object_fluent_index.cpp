@@ -16,8 +16,6 @@ ObjectFluentIndex::ObjectFluentIndex(const Problem& problem)
 }
 
 void ObjectFluentIndex::initialize_from_initial_state() {
-    const auto& pool = problem_.pool();
-
     for (const auto& assignment : problem_.initial_state()) {
         ExprID fluent_eid = assignment.fluent_id();
         ExprID value_eid  = assignment.value_id();

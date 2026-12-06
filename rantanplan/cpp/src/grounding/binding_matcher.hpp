@@ -205,8 +205,7 @@ private:
     /// are always satisfiable since value sets only grow).
     std::vector<PartialBinding> filter_by_object_fluent_equality(
         const std::vector<PartialBinding>& bindings,
-        const std::vector<ObjectFluentEqualityFilter>& filters,
-        const Action& action) const;
+        const std::vector<ObjectFluentEqualityFilter>& filters) const;
 
     /// Check type consistency: is the object at index `obj_idx` in
     /// Problem::objects() compatible with the declared type of the action
