@@ -16,7 +16,8 @@
  */
 namespace rantanplan {
 
-// Z3-using artifact classes appear only as forward declarations
+// Artifact classes appear only as forward declarations (see the special
+// members below)
 class AchieversAnalysis;
 
 /**

@@ -109,9 +109,9 @@ void ActionPruningPass::apply(PreprocessedProblem& result) const {
             // First iteration: construct. Subsequent: update.
             if (!achievers) {
                 achievers = std::make_unique<AchieversAnalysis>(
-                    result.problem, std::move(rpg_data));
+                    result.problem, std::move(rpg_data), *final_rpg);
             } else {
-                achievers->update(result.problem, std::move(rpg_data));
+                achievers->update(result.problem, std::move(rpg_data), *final_rpg);
             }
 
             auto relevant_indices = achievers->compute_goal_relevant_action_indices(
@@ -180,11 +180,11 @@ void ActionPruningPass::apply(PreprocessedProblem& result) const {
         final_conservations = std::move(conservations);
 
         if (achievers) {
-            achievers->update(result.problem, std::move(rpg_data));
+            achievers->update(result.problem, std::move(rpg_data), *final_rpg);
             final_achievers = std::move(achievers);
         } else {
             final_achievers = std::make_unique<AchieversAnalysis>(
-                result.problem, std::move(rpg_data));
+                result.problem, std::move(rpg_data), *final_rpg);
         }
     }
 

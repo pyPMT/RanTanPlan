@@ -30,28 +30,24 @@ AchieversAnalysis::AchieversAnalysis(const Problem& problem)
         {"mem", std::to_string(static_cast<int>(MemoryTracker::instance().get_current_memory_mb())) + "MB"}
     });
 
-    initialize_from_rpg_data(problem, std::move(data));
+    initialize_from_rpg_data(problem, std::move(data), rpg);
 }
 
-AchieversAnalysis::AchieversAnalysis(const Problem& problem, RPGData rpg_data)
+AchieversAnalysis::AchieversAnalysis(const Problem& problem, RPGData rpg_data,
+                                     const NumericRelaxedPlanningGraph& rpg)
     : problem_(&problem) {
     Logger::instance().component(VerbosityLevel::INFO, "Achievers", {
         {"RPG", "pre-computed"},
         {"layers", std::to_string(rpg_data.layer_count)}
     });
 
-    initialize_from_rpg_data(problem, std::move(rpg_data));
+    initialize_from_rpg_data(problem, std::move(rpg_data), rpg);
 }
 
-void AchieversAnalysis::initialize_from_rpg_data(const Problem& problem, RPGData rpg_data) {
+void AchieversAnalysis::initialize_from_rpg_data(const Problem& problem, RPGData rpg_data,
+                                                 const NumericRelaxedPlanningGraph& rpg) {
     auto& stats = Stats::instance();
     auto start_total = std::chrono::high_resolution_clock::now();
-
-    // Solver infrastructure for the initial-state evaluation
-    ctx_ = std::make_unique<z3::context>();
-    variable_factory_ = std::make_unique<Z3VariableFactory>(*ctx_);
-    variable_factory_->set_problem(problem_);
-    visitor_ = std::make_unique<GroundedEncodingVisitor>(*ctx_, problem_, variable_factory_.get());
 
     // Store RPG data
     action_id_to_first_layer_ = std::move(rpg_data.action_first_layers);
@@ -59,7 +55,7 @@ void AchieversAnalysis::initialize_from_rpg_data(const Problem& problem, RPGData
 
     // Run the analysis
     auto start_analysis = std::chrono::high_resolution_clock::now();
-    analyze(problem);
+    analyze(problem, rpg);
     auto end_analysis = std::chrono::high_resolution_clock::now();
 
     double analysis_time = std::chrono::duration<double>(end_analysis - start_analysis).count();
@@ -93,7 +89,7 @@ void AchieversAnalysis::clear() {
     all_conditions_cache_.clear();
 }
 
-void AchieversAnalysis::analyze(const Problem& problem) {
+void AchieversAnalysis::analyze(const Problem& problem, const NumericRelaxedPlanningGraph& rpg) {
     auto& stats = Stats::instance();
     clear();
 
@@ -114,25 +110,19 @@ void AchieversAnalysis::analyze(const Problem& problem) {
     // Find the achievers of every condition
     analyze_achievers();
 
-    compute_init_satisfied(problem);
+    compute_init_satisfied(rpg);
 }
 
-void AchieversAnalysis::compute_init_satisfied(const Problem& problem) {
-    // Exact evaluation of every collected condition at the (CWA-complete)
-    // initial state, via a model of the layer-0 assignments.  Shared by the
-    // landmark closure (init-satisfied conditions are excluded) and
-    // relaxed-plan seeding (they need no achiever).
+void AchieversAnalysis::compute_init_satisfied(const NumericRelaxedPlanningGraph& rpg) {
+    // Every collected condition that the interval checker does not prove
+    // false at the RPG's layer 0, the (CWA-complete) initial state. Every
+    // fluent has one value there, so most conditions are decided exactly.
+    // One it cannot decide counts as satisfied: the landmark closure, the
+    // only reader, excludes init-satisfied conditions, so this can only drop
+    // a landmark, never add one.
     init_satisfied_conditions_.clear();
-    z3::solver init_solver(*ctx_);
-    for (const Assignment& a : problem.initial_state()) {
-        init_solver.add(visitor_->convert_from_pool(a.fluent_id(), 0) ==
-                        visitor_->convert_from_pool(a.value_id(), 0));
-    }
-    if (init_solver.check() != z3::sat) return;
-    z3::model init_model = init_solver.get_model();
     for (ExprID cond : get_all_conditions()) {
-        z3::expr cond_z3 = visitor_->convert_from_pool(cond, 0);
-        if (init_model.eval(cond_z3, true).is_true()) {
+        if (rpg.may_hold_at_layer(cond, 0)) {
             init_satisfied_conditions_.insert(cond);
         }
     }
@@ -366,7 +356,8 @@ bool AchieversAnalysis::fluent_sets_intersect(const std::unordered_set<ExprID>& 
     return false;
 }
 
-void AchieversAnalysis::update(const Problem& new_problem, RPGData new_rpg_data) {
+void AchieversAnalysis::update(const Problem& new_problem, RPGData new_rpg_data,
+                               const NumericRelaxedPlanningGraph& rpg) {
     auto start_total = std::chrono::high_resolution_clock::now();
 
     // 1. Update stored state
@@ -374,21 +365,9 @@ void AchieversAnalysis::update(const Problem& new_problem, RPGData new_rpg_data)
     action_id_to_first_layer_ = std::move(new_rpg_data.action_first_layers);
     arpg_num_layers_ = new_rpg_data.layer_count;
 
-    // 2. Recreate the solver infrastructure for the new problem (the
-    //    initial-state evaluation encodes against it). Destroy in reverse
-    //    dependency order to avoid use-after-free: the visitor depends on
-    //    the context and the factory.
-    visitor_.reset();
-    variable_factory_.reset();
-    ctx_.reset();
-    ctx_ = std::make_unique<z3::context>();
-    variable_factory_ = std::make_unique<Z3VariableFactory>(*ctx_);
-    variable_factory_->set_problem(problem_);
-    visitor_ = std::make_unique<GroundedEncodingVisitor>(*ctx_, problem_, variable_factory_.get());
-
-    // 3. Re-analyze the new problem
+    // 2. Re-analyze the new problem
     auto start_analysis = std::chrono::high_resolution_clock::now();
-    analyze(new_problem);
+    analyze(new_problem, rpg);
     auto end_analysis = std::chrono::high_resolution_clock::now();
 
     double analysis_time = std::chrono::duration<double>(end_analysis - start_analysis).count();

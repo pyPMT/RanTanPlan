@@ -239,6 +239,16 @@ public:
      */
     Interval evaluate_interval(ExprID eid, int layer) const;
 
+    /**
+     * @brief Can @p formula hold in a state of @p layer?
+     *
+     * False only when the interval checker proves it cannot; a formula it
+     * cannot decide may hold. At layer 0, the initial state, every fluent
+     * has one value, so most formulas are decided exactly there. A layer
+     * the graph has not built may hold anything.
+     */
+    bool may_hold_at_layer(ExprID formula, int layer) const;
+
     /// Stop when all actions are reachable AND goals are achievable (default: true).
     /// Disabling this causes build() to run to true fixpoint.
     void set_stop_when_all_reachable(bool enable) { stop_when_all_reachable_ = enable; }

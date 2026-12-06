@@ -7,16 +7,15 @@
 #include "../problem/action.hpp"
 #include "../problem/goal.hpp"
 #include "../problem/problem.hpp"
-#include "../z3core/grounded_encoding_visitor.hpp"
-#include "../z3core/z3_variable_factory.hpp"
 #include "../problem/visitors/fluent_collector.hpp"
 #include "../util/stats.hpp"
-#include <z3++.h>
 #include <memory>
 #include <optional>
 #include <chrono>
 
 namespace rantanplan {
+
+class NumericRelaxedPlanningGraph;
 
 /**
  * @brief AchieversAnalysis
@@ -31,6 +30,10 @@ namespace rantanplan {
  *
  * Across iterations of ActionPruningPass, update() re-runs the analysis on
  * the pruned problem.
+ *
+ * The relaxed planning graph given to the constructor and to update() is
+ * used while they run, to evaluate the conditions in the initial state, and
+ * is not kept.
  */
 class AchieversAnalysis {
 public:
@@ -44,15 +47,18 @@ public:
     AchieversAnalysis() = delete;
     explicit AchieversAnalysis(const Problem& problem);
 
-    // Constructor — accepts pre-computed RPG data (avoids redundant RPG computation)
-    AchieversAnalysis(const Problem& problem, RPGData rpg_data);
+    // Constructor — accepts pre-computed RPG data and the built RPG they come
+    // from (avoids redundant RPG computation)
+    AchieversAnalysis(const Problem& problem, RPGData rpg_data,
+                      const NumericRelaxedPlanningGraph& rpg);
 
-    // Build the analysis from a problem
-    void analyze(const Problem& problem);
+    // Build the analysis from a problem and the built RPG of that problem
+    void analyze(const Problem& problem, const NumericRelaxedPlanningGraph& rpg);
 
     /// Re-run the analysis on the problem left after a pruning step, with
-    /// that problem's RPG data.
-    void update(const Problem& new_problem, RPGData new_rpg_data);
+    /// that problem's RPG data and built RPG.
+    void update(const Problem& new_problem, RPGData new_rpg_data,
+                const NumericRelaxedPlanningGraph& rpg);
 
     /**
      * @brief Compute the set of goal-relevant actions via transitive achiever closure.
@@ -84,8 +90,11 @@ public:
     const std::unordered_set<ExprID>& get_pre_conditions() const;
     const std::unordered_set<ExprID>& get_goal_conditions() const;
 
-    /// Conditions (from get_all_conditions) that hold at the initial state,
-    /// evaluated exactly against a model of the layer-0 assignments.
+    /// Conditions (from get_all_conditions) that may hold in the initial
+    /// state: those the relaxed planning graph's interval checker does not
+    /// prove false at layer 0. Exact for most conditions, since every fluent
+    /// has one value there; one it cannot decide counts as holding, which
+    /// only removes landmarks (the landmark pass is the only reader).
     const std::unordered_set<ExprID>& get_init_satisfied_conditions() const {
         return init_satisfied_conditions_;
     }
@@ -136,12 +145,6 @@ private:
     mutable std::unordered_set<ExprID> all_conditions_cache_;
     mutable bool all_conditions_cached_ = false;
     
-    // Solver infrastructure for the initial-state evaluation
-    // (compute_init_satisfied)
-    std::unique_ptr<z3::context> ctx_;
-    std::unique_ptr<Z3VariableFactory> variable_factory_;
-    std::unique_ptr<GroundedEncodingVisitor> visitor_;
-
     // The problem analysed
     const Problem* problem_;
 
@@ -151,10 +154,11 @@ private:
     int arpg_num_layers_ = 1;
 
     // Common initialization logic shared by both constructors
-    void initialize_from_rpg_data(const Problem& problem, RPGData rpg_data);
+    void initialize_from_rpg_data(const Problem& problem, RPGData rpg_data,
+                                  const NumericRelaxedPlanningGraph& rpg);
 
-    // Exact init-state evaluation of all collected conditions
-    void compute_init_satisfied(const Problem& problem);
+    // Initial-state evaluation of all collected conditions
+    void compute_init_satisfied(const NumericRelaxedPlanningGraph& rpg);
 
     // Helper methods
     void extract_cnf_literals(ExprID eid, std::vector<ExprID>& literals);
