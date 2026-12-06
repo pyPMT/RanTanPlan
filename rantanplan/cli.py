@@ -124,8 +124,6 @@ def add_planner_arguments(parser):
                        help="Enable symmetry detection and breaking")
     parser.add_argument("--no-cnf-normalization", action="store_true",
                        help="Disable CNF normalization of goals and preconditions")
-    parser.add_argument("--smt-rpg-checker", action="store_true",
-                       help="Use Z3 SMT solver for RPG applicability checks instead of interval arithmetic (default: interval)")
     parser.add_argument("--no-goal-relevance", action="store_true",
                        help="Disable semantic goal-relevance analysis (enabled by default)")
 
@@ -173,8 +171,6 @@ def _build_planner_params(args) -> Dict[str, object]:
         planner_params['symmetries'] = True
     if args.no_cnf_normalization:
         planner_params['no_cnf_normalization'] = True
-    if args.smt_rpg_checker:
-        planner_params['smt_rpg_checker'] = True
     if args.no_goal_relevance:
         planner_params['no_goal_relevance'] = True
     if args.horizon_schedule is not None:

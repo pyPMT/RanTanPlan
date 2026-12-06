@@ -99,9 +99,6 @@ void CLIParser::parse(Config& config, int argc, char* argv[]) {
         else if (arg == "--no-cnf-normalization") {
             config.global.cnf_normalization = false;
         }
-        else if (arg == "--smt-rpg-checker") {
-            config.rpg.use_interval_checker = false;
-        }
         else if (arg == "--no-goal-relevance") {
             config.rpg.goal_relevance = false;
         }
