@@ -11,7 +11,7 @@ is the difference between 66.8s and 1.2s.
 This doc follows one tiny example through all three stages — what a symmetry
 (and an orbit) *is*, how RantanPlan *detects* symmetries, and how the
 encoder *breaks* them. The code lives in
-`symmetries/smt_symmetry_checker.{hpp,cpp}`, driven by
+`symmetries/symmetry_checker.{hpp,cpp}`, driven by
 `SymmetryAnalysisPass` and consumed by `GroundedEncoder::encode_symmetries`.
 Off by default: `--symmetries` on the CLI, `symmetries: True` through
 Unified Planning. Detection reports no pair (see *Detection* below), so

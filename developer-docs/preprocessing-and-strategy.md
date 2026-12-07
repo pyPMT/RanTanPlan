@@ -300,8 +300,8 @@ Transition Systems"*, ICAPS 2003): two objects of the same type are
 **symmetric** if swapping them everywhere in the problem leaves both the
 initial state and the goals logically equivalent — nothing distinguishes
 them, so any plan using one has a mirror plan using the other, and the
-solver shouldn't explore both. `SMTSymmetryChecker`
-(`symmetries/smt_symmetry_checker.cpp`) does the work. The pass runs in two
+solver shouldn't explore both. `SymmetryChecker`
+(`symmetries/symmetry_checker.cpp`) does the work. The pass runs in two
 steps:
 
 1. **Detect** on the original pre-grounding problem (smaller initial

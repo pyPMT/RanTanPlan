@@ -1,6 +1,5 @@
-#include "smt_symmetry_checker.hpp"
+#include "symmetry_checker.hpp"
 #include "../util/logger.hpp"
-#include "../config/config.hpp"
 #include <iostream>
 #include <algorithm>
 #include <set>
@@ -8,20 +7,18 @@
 
 namespace rantanplan {
 
-SMTSymmetryChecker::SMTSymmetryChecker(const Problem* problem, z3::context& ctx)
-    : problem_(problem), context_(ctx), symbol_table_(), visitor_(ctx, symbol_table_, problem) {
-}
+SymmetryChecker::SymmetryChecker(const Problem* problem) : problem_(problem) {}
 
 std::string ActionSwap::to_string() const {
     return action1->name() + "(" + action1->to_string() + ") ↔ " + 
            action2->name() + "(" + action2->to_string() + ")";
 }
 
-std::vector<ObjectSwap> SMTSymmetryChecker::detect_all_object_swaps() {
+std::vector<ObjectSwap> SymmetryChecker::detect_all_object_swaps() {
     return {};
 }
 
-void SMTSymmetryChecker::compute_symmetry_pairs(const std::vector<ObjectSwap>& swaps) {
+void SymmetryChecker::compute_symmetry_pairs(const std::vector<ObjectSwap>& swaps) {
     detected_symmetries_.clear();
 
     for (const auto& swap : swaps) {
@@ -41,7 +38,7 @@ void SMTSymmetryChecker::compute_symmetry_pairs(const std::vector<ObjectSwap>& s
     }
 }
 
-std::vector<std::pair<ExprID, ExprID>> SMTSymmetryChecker::get_symmetric_variable_pairs(
+std::vector<std::pair<ExprID, ExprID>> SymmetryChecker::get_symmetric_variable_pairs(
     const std::string& obj1, const std::string& obj2) const {
     std::vector<std::pair<ExprID, ExprID>> variable_pairs;
 
@@ -69,7 +66,7 @@ std::vector<std::pair<ExprID, ExprID>> SMTSymmetryChecker::get_symmetric_variabl
     return variable_pairs;
 }
 
-bool SMTSymmetryChecker::expression_involves_object(ExprID eid, const std::string& obj_name) const {
+bool SymmetryChecker::expression_involves_object(ExprID eid, const std::string& obj_name) const {
     const auto& pool = problem_->pool();
 
     // Check if this is a leaf node with a string payload matching the object name
@@ -86,7 +83,7 @@ bool SMTSymmetryChecker::expression_involves_object(ExprID eid, const std::strin
     return false;
 }
 
-bool SMTSymmetryChecker::are_expressions_symmetric(ExprID eid1, ExprID eid2,
+bool SymmetryChecker::are_expressions_symmetric(ExprID eid1, ExprID eid2,
                                                    const std::string& obj1, const std::string& obj2) const {
     const auto& pool = problem_->pool();
     const auto& node1 = pool.get(eid1);
@@ -130,7 +127,7 @@ bool SMTSymmetryChecker::are_expressions_symmetric(ExprID eid1, ExprID eid2,
     return true;
 }
 
-std::vector<ActionSwap> SMTSymmetryChecker::get_symmetric_action_pairs(
+std::vector<ActionSwap> SymmetryChecker::get_symmetric_action_pairs(
     const std::string& obj1, const std::string& obj2) const {
     std::vector<ActionSwap> action_pairs;
     
@@ -153,7 +150,7 @@ std::vector<ActionSwap> SMTSymmetryChecker::get_symmetric_action_pairs(
     return action_pairs;
 }
 
-bool SMTSymmetryChecker::are_actions_symmetric_by_signature(const Action& action1, const Action& action2,
+bool SymmetryChecker::are_actions_symmetric_by_signature(const Action& action1, const Action& action2,
                                                            const std::string& obj1, const std::string& obj2) const {
     // Actions must have the same base action name
     if (action1.name() != action2.name()) return false;
@@ -185,7 +182,7 @@ bool SMTSymmetryChecker::are_actions_symmetric_by_signature(const Action& action
 // PUBLIC INTERFACE IMPLEMENTATIONS
 // ========================================================================
 
-std::vector<ObjectSwap> SMTSymmetryChecker::get_object_swaps() const {
+std::vector<ObjectSwap> SymmetryChecker::get_object_swaps() const {
     std::vector<ObjectSwap> swaps;
     for (const auto& symmetry : detected_symmetries_) {
         swaps.push_back(symmetry.object_swap);
@@ -194,7 +191,7 @@ std::vector<ObjectSwap> SMTSymmetryChecker::get_object_swaps() const {
 }
 
 std::vector<std::pair<ExprID, ExprID>>
-SMTSymmetryChecker::get_variable_pairs_for_swap(const std::string& obj1, const std::string& obj2) const {
+SymmetryChecker::get_variable_pairs_for_swap(const std::string& obj1, const std::string& obj2) const {
     for (const auto& symmetry : detected_symmetries_) {
         const ObjectSwap& swap = symmetry.object_swap;
         if ((swap.obj1_name == obj1 && swap.obj2_name == obj2) ||
@@ -205,7 +202,7 @@ SMTSymmetryChecker::get_variable_pairs_for_swap(const std::string& obj1, const s
     return {}; // Empty vector if no symmetry found
 }
 
-bool SMTSymmetryChecker::are_objects_known_symmetric(const std::string& obj1, const std::string& obj2) const {
+bool SymmetryChecker::are_objects_known_symmetric(const std::string& obj1, const std::string& obj2) const {
     for (const auto& symmetry : detected_symmetries_) {
         const ObjectSwap& swap = symmetry.object_swap;
         if ((swap.obj1_name == obj1 && swap.obj2_name == obj2) ||
@@ -216,7 +213,7 @@ bool SMTSymmetryChecker::are_objects_known_symmetric(const std::string& obj1, co
     return false;
 }
 
-std::vector<ActionSwap> SMTSymmetryChecker::get_action_pairs_for_swap(const std::string& obj1, const std::string& obj2) const {
+std::vector<ActionSwap> SymmetryChecker::get_action_pairs_for_swap(const std::string& obj1, const std::string& obj2) const {
     for (const auto& symmetry : detected_symmetries_) {
         const ObjectSwap& swap = symmetry.object_swap;
         if ((swap.obj1_name == obj1 && swap.obj2_name == obj2) ||

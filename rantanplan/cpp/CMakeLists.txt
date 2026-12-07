@@ -122,7 +122,7 @@ add_library(rantanplan_core STATIC
     src/planners/propagators/modules/exists_cycle_module.cpp
     src/planners/propagators/modules/forall_mutex_module.cpp
     src/planners/propagators/modules/frame_axiom_module.cpp
-    src/symmetries/smt_symmetry_checker.cpp
+    src/symmetries/symmetry_checker.cpp
     src/analysis/achievers_analysis.cpp
     src/analysis/numeric_relaxed_planning_graph.cpp
     src/analysis/graph.cpp

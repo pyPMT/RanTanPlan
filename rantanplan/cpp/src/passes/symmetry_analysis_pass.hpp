@@ -8,7 +8,7 @@ namespace rantanplan {
  * @brief Unified symmetry analysis pass (merges detection + completion).
  *
  * Detection: on the original (pre-grounding) problem snapshot. It finds no
- * pairs (see SMTSymmetryChecker::detect_all_object_swaps), so the pass
+ * pairs (see SymmetryChecker::detect_all_object_swaps), so the pass
  * leaves symmetry_data empty.
  *
  * Completion: uses the current (grounded) problem to compute variable

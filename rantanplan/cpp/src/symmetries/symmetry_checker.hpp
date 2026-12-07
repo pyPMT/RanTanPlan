@@ -2,9 +2,6 @@
 
 #include "../problem/problem.hpp"
 #include "../preprocessing/symmetry_info.hpp"
-#include "../z3core/lifted_encoding_visitor.hpp"
-#include "../config/config.hpp"
-#include <z3++.h>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -34,18 +31,15 @@ namespace rantanplan {
  * Table 2 (all pairs of actions) could also be done, but in the paper states
  * it's too much for the solver. TODO might want to test that?
  */
-class SMTSymmetryChecker {
+class SymmetryChecker {
 private:
     const Problem* problem_;
-    z3::context& context_;
-    SymbolTable symbol_table_;
-    LiftedEncodingVisitor visitor_;
 
     // Storage for detected symmetries
     std::vector<SymmetryInfo> detected_symmetries_;
 
 public:
-    SMTSymmetryChecker(const Problem* problem, z3::context& ctx);
+    explicit SymmetryChecker(const Problem* problem);
     
     /**
      * @brief Detect all symmetric object pairs in the problem
