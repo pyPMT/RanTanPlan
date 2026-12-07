@@ -23,7 +23,7 @@
  *
  * - Numeric fluents: interval arithmetic for bound propagation. Each effect
  *   branch is evaluated as an interval; layer result is convex union of all
- *   branches including persistence. No Z3 calls for bound propagation.
+ *   branches including persistence.
  *
  * - Action applicability / goal checks: interval-based 3-valued formula
  *   evaluation, one formula at a time.
@@ -47,7 +47,7 @@
  *   2. set_stop_when_all_reachable(true): stop when all actions are reachable
  *      AND every goal, checked on its own, can hold.
  * Disabling both runs to true fixpoint (needed for sound variable bounds
- * in AchieversAnalysis and cost lower bounds).
+ * in the state constraints and cost lower bounds).
  */
 
 namespace rantanplan {
@@ -212,7 +212,7 @@ public:
      * (booleans with TRUE_ONLY or BOTH get interval [1,1]; FALSE_ONLY
      * are omitted since they contribute no constraint).
      *
-     * Format matches what AchieversAnalysis expects for SMT bound constraints.
+     * ActionPruningPass tightens them and publishes them as state constraints.
      */
     std::unordered_map<ExprID, Interval> get_state_variable_bounds() const;
 
@@ -238,6 +238,16 @@ public:
      * after building with early termination disabled.
      */
     Interval evaluate_interval(ExprID eid, int layer) const;
+
+    /**
+     * @brief Can @p formula hold in a state of @p layer?
+     *
+     * False only when the interval checker proves it cannot; a formula it
+     * cannot decide may hold. At layer 0, the initial state, every fluent
+     * has one value, so most formulas are decided exactly there. A layer
+     * the graph has not built may hold anything.
+     */
+    bool may_hold_at_layer(ExprID formula, int layer) const;
 
     /// Stop when all actions are reachable AND goals are achievable (default: true).
     /// Disabling this causes build() to run to true fixpoint.
@@ -459,7 +469,7 @@ private:
     /**
      * @brief Compute numeric bounds for all numeric fluents at next layer
      *
-     * Uses interval arithmetic instead of Z3 optimize:
+     * Uses interval arithmetic:
      * For each numeric fluent, evaluates all applicable effects as intervals,
      * takes convex union with persistence, then applies directional widening.
      */

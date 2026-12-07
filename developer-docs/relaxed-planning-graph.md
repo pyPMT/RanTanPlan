@@ -59,15 +59,15 @@ mean anything at layer 0, where they come directly from the initial state
 assignment; nothing in the transition table can produce `TRUE_ONLY` from
 `FALSE_ONLY`, only `BOTH`.
 
-## Numeric bounds: interval arithmetic, not Z3, for propagation
+## Numeric bounds: interval arithmetic
 
 For each numeric fluent, the next layer's bound is the **convex union**
 of every branch that could produce a value: the fluent simply persisting
 unchanged, *and* the result of every applicable effect that touches it —
 exactly mirroring `NumericBoundsIndex`'s persistence-plus-effects
 accumulation in the grounder, just recomputed per layer instead of
-incrementally. No Z3 call is needed for this — it's pure interval
-arithmetic (`Interval + Interval`, `Interval - Interval`, ...).
+incrementally. It's pure interval arithmetic (`Interval + Interval`,
+`Interval - Interval`, ...).
 
 Left unchecked, some effects (a percentage increase, a fluent that
 depends on another that's already widened) would make a bound's expansion
@@ -117,10 +117,10 @@ at layer *k*" by walking the condition tree and returning one of three
 outcomes: `ALWAYS_TRUE` (holds for every point in every fluent's current
 box), `ALWAYS_FALSE` (provably can't hold — safe to prune), or `UNKNOWN`
 (might hold for some point in the box, treated as "assume satisfiable,"
-the sound over-approximation direction). Fast — no solver call. Per-fluent
-boxes can't capture numeric variables that are correlated, so a formula
-that relates several fluents may come out `UNKNOWN` where no point
-satisfies it; that only lets the graph reach more, never less.
+the sound over-approximation direction). Per-fluent boxes can't capture
+numeric variables that are correlated, so a formula that relates several
+fluents may come out `UNKNOWN` where no point satisfies it; that only lets
+the graph reach more, never less.
 
 **The lower bound checks each goal on its own.**
 `get_minimum_steps_lower_bound()` binary-searches for the first layer at
@@ -147,9 +147,9 @@ and `early_goal_termination` defaults off) and always runs to a true
 fixpoint. The reason is in the class's own header comment: stopping early
 gives a sound lower bound and a valid unsolvability check, but the
 *variable bounds* at an early-terminated layer aren't necessarily the
-tightest ones ever reachable — and `AchieversAnalysis` and the SDAC cost
-lower bounds both need the tightest bounds available, not just "tight
-enough to answer one question."
+tightest ones ever reachable — and the published state-constraint bounds
+and the SDAC cost lower bounds both need the tightest bounds available, not
+just "tight enough to answer one question."
 
 ## How `ActionPruningPass` actually uses it
 
@@ -160,7 +160,7 @@ flowchart TD
     B -->|yes| D["lower_bound = max(lower_bound, get_minimum_steps_lower_bound())"]
     D --> E["get_state_variable_bounds() → state-constraint bounds<br/>+ conservation-law discovery"]
     E --> F["get_removable_action_indices() → forward-prune RPG-unreachable actions"]
-    F --> G["AchieversAnalysis::update()<br/>using action_first_layers / bounds"]
+    F --> G["AchieversAnalysis::update()<br/>using action_first_layers"]
     G --> H{any action removed<br/>by goal-relevance?}
     H -->|yes, and under iteration limit| A
     H -->|no — fixpoint| I["evaluate_interval() at final layer<br/>→ SDAC cost lower bounds"]

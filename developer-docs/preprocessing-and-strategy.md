@@ -18,12 +18,11 @@
   disjunctive action landmarks, and a pre-built achiever analysis.
 
 The header has one hard rule: **it must compile with no Z3 include path.**
-Artifact types that use Z3 internally (`AchieversAnalysis`,
-`NumericRelaxedPlanningGraph`) appear only as forward-declared classes
-behind `unique_ptr` members, with the constructors/destructor/move
-operations defined out-of-line in the `.cpp` so the header never needs the
-type complete. This isn't about hiding Z3 for its own sake — it's what makes
-the "GBFS test" in
+Artifact classes (today only `AchieversAnalysis`) appear only as
+forward-declared classes behind `unique_ptr` members, with the
+constructors/destructor/move operations defined out-of-line in the `.cpp` so
+the header never needs the type complete. This isn't about hiding Z3 for its
+own sake — it's what makes the "GBFS test" in
 [`architecture-overview.md`](architecture-overview.md) (see "Design philosophy")
 true: a consumer of `PreprocessedProblem` that never wants to touch Z3 can
 include this header without pulling Z3 in transitively.

@@ -32,7 +32,7 @@ void ActionPruningPass::apply(PreprocessedProblem& result) const {
     size_t initial_actions = result.problem.actions().size();
     std::unique_ptr<AchieversAnalysis> final_achievers;
     std::unique_ptr<NumericRelaxedPlanningGraph> final_rpg;
-    std::unique_ptr<AchieversAnalysis> achievers;  // persists across iterations for incremental reuse
+    std::unique_ptr<AchieversAnalysis> achievers;  // updated on the pruned problem at each iteration
     std::unordered_map<ExprID, Interval> final_bounds;
     std::vector<ConservationConstraint> final_conservations;
     int iteration = 0;
@@ -62,18 +62,16 @@ void ActionPruningPass::apply(PreprocessedProblem& result) const {
                                        rpg->get_minimum_steps_lower_bound());
 
         // 2. Extract RPG data
+        std::unordered_map<ExprID, Interval> bounds = rpg->get_state_variable_bounds();
         AchieversAnalysis::RPGData rpg_data;
-        rpg_data.state_variable_bounds = rpg->get_state_variable_bounds();
         rpg_data.action_first_layers = rpg->get_action_first_layers();
         rpg_data.layer_count = static_cast<int>(rpg->get_layer_count());
 
         // 3. Bound tightening + conservation law discovery
         std::vector<ConservationConstraint> conservations;
-        int n = tighten_bounds_syntactically(
-            rpg_data.state_variable_bounds, result.problem);
+        int n = tighten_bounds_syntactically(bounds, result.problem);
         conservations = discover_conservation_laws(result.problem);
-        derive_bounds_from_conservations(
-            rpg_data.state_variable_bounds, conservations);
+        derive_bounds_from_conservations(bounds, conservations);
         if (n > 0 || !conservations.empty()) {
             Logger::instance().info("  bounds tightened: " + std::to_string(n) +
                 ", conservation laws: " + std::to_string(conservations.size()));
@@ -108,15 +106,12 @@ void ActionPruningPass::apply(PreprocessedProblem& result) const {
 
         // 5. Backward prune: goal-relevance analysis
         if (need_goal_relevance) {
-            // Capture bounds BEFORE moving rpg_data into AchieversAnalysis
-            auto bounds_snapshot = rpg_data.state_variable_bounds;
-
-            // First iteration: construct. Subsequent: incremental update.
+            // First iteration: construct. Subsequent: update.
             if (!achievers) {
                 achievers = std::make_unique<AchieversAnalysis>(
-                    result.problem, std::move(rpg_data));
+                    result.problem, std::move(rpg_data), *final_rpg);
             } else {
-                achievers->update(result.problem, std::move(rpg_data));
+                achievers->update(result.problem, std::move(rpg_data), *final_rpg);
             }
 
             auto relevant_indices = achievers->compute_goal_relevant_action_indices(
@@ -146,16 +141,16 @@ void ActionPruningPass::apply(PreprocessedProblem& result) const {
             if (removed_indices.empty()) {
                 // Fixpoint reached — capture final data
                 final_achievers = std::move(achievers);
-                final_bounds = std::move(bounds_snapshot);
+                final_bounds = std::move(bounds);
                 final_conservations = std::move(conservations);
                 break;
             }
 
             result.problem = result.problem.without_actions(removed_indices);
-            // achievers survives for incremental update on next iteration
+            // achievers is updated on the next iteration
         } else {
             // No backward pruning — single iteration, capture final data
-            final_bounds = std::move(rpg_data.state_variable_bounds);
+            final_bounds = std::move(bounds);
             final_conservations = std::move(conservations);
             break;
         }
@@ -167,32 +162,29 @@ void ActionPruningPass::apply(PreprocessedProblem& result) const {
         rpg->set_stop_when_all_reachable(false);
         rpg->build();
 
+        std::unordered_map<ExprID, Interval> bounds = rpg->get_state_variable_bounds();
         AchieversAnalysis::RPGData rpg_data;
-        rpg_data.state_variable_bounds = rpg->get_state_variable_bounds();
         rpg_data.action_first_layers = rpg->get_action_first_layers();
         rpg_data.layer_count = static_cast<int>(rpg->get_layer_count());
 
         std::vector<ConservationConstraint> conservations;
-        tighten_bounds_syntactically(
-            rpg_data.state_variable_bounds, result.problem);
+        tighten_bounds_syntactically(bounds, result.problem);
         conservations = discover_conservation_laws(result.problem);
-        derive_bounds_from_conservations(
-            rpg_data.state_variable_bounds, conservations);
+        derive_bounds_from_conservations(bounds, conservations);
 
         result.lower_bound = std::max(result.lower_bound,
                                        rpg->get_minimum_steps_lower_bound());
         final_rpg = std::move(rpg);
 
-        // Capture bounds before moving rpg_data
-        final_bounds = rpg_data.state_variable_bounds;
+        final_bounds = std::move(bounds);
         final_conservations = std::move(conservations);
 
         if (achievers) {
-            achievers->update(result.problem, std::move(rpg_data));
+            achievers->update(result.problem, std::move(rpg_data), *final_rpg);
             final_achievers = std::move(achievers);
         } else {
             final_achievers = std::make_unique<AchieversAnalysis>(
-                result.problem, std::move(rpg_data));
+                result.problem, std::move(rpg_data), *final_rpg);
         }
     }
 

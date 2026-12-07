@@ -1242,6 +1242,11 @@ bool NumericRelaxedPlanningGraph::is_action_applicable_interval(
         != FormulaResult::ALWAYS_FALSE;
 }
 
+bool NumericRelaxedPlanningGraph::may_hold_at_layer(ExprID formula, int layer) const {
+    if (layer < 0 || layer >= static_cast<int>(layer_states_.size())) return true;
+    return evaluate_formula_interval(formula, layer) != FormulaResult::ALWAYS_FALSE;
+}
+
 bool NumericRelaxedPlanningGraph::are_goals_achievable_at_layer_interval(int layer) const {
     for (const Goal& goal : problem_.goals()) {
         if (evaluate_formula_interval(goal.goal_id(), layer) == FormulaResult::ALWAYS_FALSE)
