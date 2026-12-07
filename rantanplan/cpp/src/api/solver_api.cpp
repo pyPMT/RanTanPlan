@@ -45,11 +45,10 @@ namespace rantanplan::api {
 
 namespace {
 /// Captures the canonicalized (post-lowering, pre-grounding) problem for
-/// symmetry detection. The snapshot must be all-scalar — the detection's Z3
-/// equivalence check cannot convert SET_* / ARRAY_INDEX / nested-term nodes
-/// (raw set nodes used to crash it) — yet still lifted and pre-StaticFluent
-/// (small formula; the distinguishing static assignments intact), which is
-/// exactly this point in the pipeline.
+/// symmetry detection: all-scalar (no SET_* / ARRAY_INDEX / nested-term
+/// nodes), yet still lifted and pre-StaticFluent (a small initial state; the
+/// static assignments that tell objects apart intact), which is exactly this
+/// point in the pipeline.
 class SymmetrySnapshotPass : public rantanplan::Pass {
 public:
     explicit SymmetrySnapshotPass(rantanplan::Problem& slot) : slot_(slot) {}
@@ -165,7 +164,7 @@ PreprocessedProblem preprocess(Problem problem, const PreprocessorOptions& optio
     // The symmetry-detection snapshot is taken *mid-pipeline* by
     // SymmetrySnapshotPass (above): after the canonicalize lowerings so the
     // detection sees only scalar shapes, before grounding/StaticFluent so
-    // the equivalence check stays lifted and the distinguishing static
+    // detection works on the lifted problem and the distinguishing static
     // assignments are still present. The optional is engaged here (empty)
     // so the analysis pass can hold a stable pointer to it.
     std::optional<rantanplan::Problem> original_problem;

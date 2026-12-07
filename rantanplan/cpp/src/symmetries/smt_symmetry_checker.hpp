@@ -11,14 +11,18 @@
 
 namespace rantanplan {
 /**
- * @brief SMT-based symmetry checker that uses Z3 to verify logical equivalence
- * 
- * This implementation follows Rintanen's approach from "Symmetry Reduction for 
- * SAT Representations of Transition Systems" (ICAPS 2003).
- * 
- * Core principle: Two objects are symmetric if swapping them everywhere in the 
- * problem leaves both the initial state and goals logically equivalent.
- * 
+ * @brief Symmetric object pairs, and the fluent and action pairs they relate.
+ *
+ * This follows Rintanen's approach from "Symmetry Reduction for SAT
+ * Representations of Transition Systems" (ICAPS 2003): two objects are
+ * symmetric if swapping them everywhere in the problem leaves both the
+ * initial state and the goals equivalent.
+ *
+ * Detection (detect_all_object_swaps) reports no pair: nothing here decides
+ * whether a swap maps the initial state and the goals onto themselves.
+ * Completion (compute_symmetry_pairs) turns given swaps into pairs of ground
+ * fluents and ground actions, on the expression pool.
+ *
  * To break the symmetry we then have to state: First we check if  we're in a
  * state where it is equivalent to have both objects swapped.  That is, if we
  * swap the objects, in every fluent their value is the same.  If that is the
@@ -36,16 +40,18 @@ private:
     z3::context& context_;
     SymbolTable symbol_table_;
     LiftedEncodingVisitor visitor_;
-    
+
     // Storage for detected symmetries
     std::vector<SymmetryInfo> detected_symmetries_;
-    
+
 public:
     SMTSymmetryChecker(const Problem* problem, z3::context& ctx);
     
     /**
      * @brief Detect all symmetric object pairs in the problem
-     * @return Vector of detected object swaps
+     * @return No swaps: nothing here decides whether swapping two objects
+     *         maps the initial state and the goals onto themselves, so no
+     *         symmetry is claimed
      */
     std::vector<ObjectSwap> detect_all_object_swaps();
 
@@ -57,15 +63,7 @@ public:
      */
     void compute_symmetry_pairs(const std::vector<ObjectSwap>& swaps);
 
-    /**
-     * @brief Check if two specific objects are symmetric using SMT
-     * @param obj1 Name of first object
-     * @param obj2 Name of second object
-     * @return True if objects are symmetric, false otherwise
-     */
-    bool are_objects_symmetric(const std::string& obj1, const std::string& obj2);
-    
-    
+
     // ========================================================================
     // PUBLIC INTERFACE FOR ACCESSING SYMMETRY INFORMATION
     // ========================================================================
@@ -107,11 +105,6 @@ public:
     std::vector<ActionSwap> get_action_pairs_for_swap(const std::string& obj1, const std::string& obj2) const;
     
 private:
-    /**
-     * @brief Get all objects of the same type (candidates for symmetry)
-     */
-    std::unordered_map<std::string, std::vector<const Object*>> get_objects_by_type() const;
-    
     /**
      * @brief Check if an expression involves a specific object
      * @param eid The ExprID to check

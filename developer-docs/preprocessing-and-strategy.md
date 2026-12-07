@@ -301,14 +301,13 @@ Transition Systems"*, ICAPS 2003): two objects of the same type are
 initial state and the goals logically equivalent — nothing distinguishes
 them, so any plan using one has a mirror plan using the other, and the
 solver shouldn't explore both. `SMTSymmetryChecker`
-(`symmetries/smt_symmetry_checker.cpp`) proves equivalence with Z3,
-building the initial state and goals over *uninterpreted fluent functions*
-(`z3core`'s `LiftedEncodingVisitor` — this is that visitor's only
-consumer) and checking the swap by substitution. The pass runs in two
+(`symmetries/smt_symmetry_checker.cpp`) does the work. The pass runs in two
 steps:
 
 1. **Detect** on the original pre-grounding problem (smaller initial
-   state, cheaper Z3 queries): which object pairs are swappable.
+   state): which object pairs are swappable. Detection reports no pair:
+   nothing in the preprocessor decides the condition, so the pass leaves
+   `symmetry_data` empty and `--symmetries` breaks no symmetry.
 2. **Complete** on the grounded problem: for each swap, collect the
    related variable pairs (`at(rob1, room-a)` ↔ `at(rob2, room-a)`) and
    action pairs (`move(rob1, …)` ↔ `move(rob2, …)`) — the `SymmetryInfo`

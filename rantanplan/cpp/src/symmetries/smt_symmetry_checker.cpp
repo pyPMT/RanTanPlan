@@ -1,8 +1,5 @@
 #include "smt_symmetry_checker.hpp"
-#include "../util/memory_tracker.hpp"
-#include "../util/scoped_timer.hpp"
 #include "../util/logger.hpp"
-#include "../util/stats.hpp"
 #include "../config/config.hpp"
 #include <iostream>
 #include <algorithm>
@@ -21,39 +18,7 @@ std::string ActionSwap::to_string() const {
 }
 
 std::vector<ObjectSwap> SMTSymmetryChecker::detect_all_object_swaps() {
-    ScopedTimer timer("symmetry.detection_time_ms");
-    double start_memory = MemoryTracker::instance().get_current_memory_mb();
-
-    std::vector<ObjectSwap> detected_swaps;
-
-    // Group objects by type - only objects of same type can be symmetric
-    auto objects_by_type = get_objects_by_type();
-
-    // For each type with multiple objects, check for symmetries using SMT
-    for (const auto& [type_name, objects] : objects_by_type) {
-        if (objects.size() < 2) continue;
-
-        for (size_t i = 0; i < objects.size(); i++) {
-            for (size_t j = i + 1; j < objects.size(); j++) {
-                if (are_objects_symmetric(objects[i]->name(), objects[j]->name())) {
-                    detected_swaps.push_back({objects[i]->name(), objects[j]->name(), type_name});
-                }
-            }
-        }
-    }
-
-    // Record stats
-    double memory_used = MemoryTracker::instance().get_current_memory_mb() - start_memory;
-    Stats::instance().set("symmetry.count", detected_swaps.size());
-    Stats::instance().set("symmetry.memory_mb", memory_used);
-
-    Logger::instance().component(VerbosityLevel::INFO, "SymDetect", {
-        {"time", std::to_string(static_cast<int>(timer.elapsed_ms())) + "ms"},
-        {"detected", std::to_string(detected_swaps.size())},
-        {"mem", std::to_string(static_cast<int>(memory_used)) + "MB"}
-    });
-
-    return detected_swaps;
+    return {};
 }
 
 void SMTSymmetryChecker::compute_symmetry_pairs(const std::vector<ObjectSwap>& swaps) {
@@ -75,73 +40,6 @@ void SMTSymmetryChecker::compute_symmetry_pairs(const std::vector<ObjectSwap>& s
         Logger::instance().debug(debug_msg);
     }
 }
-
-bool SMTSymmetryChecker::are_objects_symmetric(const std::string& obj1, const std::string& obj2) {
-    // Clear symbol table for clean start
-    symbol_table_.clear();
-    
-    // Create Z3 integer constants for the two objects being swapped
-    z3::expr obj1_const = context_.int_const(obj1.c_str());
-    z3::expr obj2_const = context_.int_const(obj2.c_str());
-    
-    // Build original problem formula using temporal encoding
-    z3::expr_vector original_constraints(context_);
-    
-    // Add initial state constraints at timestep 0
-    for (const auto& assignment : problem_->initial_state()) {
-        z3::expr fluent_expr = visitor_.convert_from_pool(assignment.fluent_id(), 0);
-        z3::expr value_expr = visitor_.convert_from_pool(assignment.value_id(), 0);
-        original_constraints.push_back(fluent_expr == value_expr);
-    }
-
-    // Add goal constraints at timestep 1 (different from initial state)
-    for (const auto& goal : problem_->goals()) {
-        z3::expr goal_expr = visitor_.convert_from_pool(goal.goal_id(), 1);
-        original_constraints.push_back(goal_expr);
-    }
-    
-    // Create swapped problem by substituting obj1 ↔ obj2 in all constraints
-    z3::expr_vector swapped_constraints(context_);
-    z3::expr_vector from_vec(context_);
-    z3::expr_vector to_vec(context_);
-    from_vec.push_back(obj1_const);
-    from_vec.push_back(obj2_const);
-    to_vec.push_back(obj2_const);
-    to_vec.push_back(obj1_const);
-    
-    for (const auto& constraint : original_constraints) {
-        z3::expr constraint_copy = constraint;
-        z3::expr swapped = constraint_copy.substitute(from_vec, to_vec);
-        swapped_constraints.push_back(swapped);
-    }
-    
-    // Check semantic equivalence using logical biconditional
-    z3::expr original_formula = original_constraints.empty() ? 
-        context_.bool_val(true) : z3::mk_and(original_constraints);
-    z3::expr swapped_formula = swapped_constraints.empty() ? 
-        context_.bool_val(true) : z3::mk_and(swapped_constraints);
-    
-    // Objects are symmetric if: ¬(original ↔ swapped) is UNSAT
-    z3::solver solver(context_);
-    z3::expr equivalence = (original_formula == swapped_formula);
-    solver.add(!equivalence);
-    z3::check_result result = solver.check();
-    
-    return result == z3::unsat;
-}
-
-std::unordered_map<std::string, std::vector<const Object*>> 
-SMTSymmetryChecker::get_objects_by_type() const {
-    std::unordered_map<std::string, std::vector<const Object*>> result;
-    
-    for (size_t i = 0; i < problem_->object_count(); i++) {
-        const Object& obj = problem_->object(i);
-        const std::string type_name = obj.type() ? obj.type()->name() : "unknown";
-        result[type_name].push_back(&obj);
-    }
-    return result;
-}
-
 
 std::vector<std::pair<ExprID, ExprID>> SMTSymmetryChecker::get_symmetric_variable_pairs(
     const std::string& obj1, const std::string& obj2) const {

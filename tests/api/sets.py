@@ -524,12 +524,10 @@ def test_reject_array_of_set():
 
 
 def test_symmetries_with_set_fluents():
-    """`--symmetries` used to crash on set problems: the detection snapshot
-    was taken before SetLoweringPass, so its Z3 equivalence formula met raw
-    SET_* nodes ("Wrong number of arguments ... set_constant"). The snapshot
-    is now taken after the canonicalize lowerings (all-scalar, still lifted,
-    pre-StaticFluent), so detection runs and sees the interchangeable
-    packages. Pins solve + simulator validity with symmetries enabled."""
+    """A set problem solves, with a plan valid under set semantics, with
+    `--symmetries` on: the detection snapshot is taken after the
+    canonicalize lowerings (all-scalar, still lifted, pre-StaticFluent), and
+    the symmetry pass runs on it."""
     from unified_planning.shortcuts import OneshotPlanner
     p = Problem("sym_sets")
     held = Fluent("held", _st(Pkg), t=Truck)
