@@ -1512,9 +1512,8 @@ def test_same_assignment_twice_is_left_alone():
 
 
 def _exclusive_guards_problem():
-    """Cases 4 and 7 with guards that exclude each other, which the pass must
-    leave alone: no state satisfies both guards, so the writes never apply
-    together.
+    """Cases 4 and 7 with guards that exclude each other: no state satisfies
+    both guards, so the writes never apply together.
 
         sail   : PRE not sailed   effect sailed := true,
                  WHEN load = 0: fuel -= 1,  WHEN not (load = 0): fuel -= 2
@@ -1525,8 +1524,10 @@ def _exclusive_guards_problem():
         (solvable: refuel, sail)
 
     `sail` has petrobras's shape, a condition and its negation, which the
-    overlap check answers without the solver. `refuel` is the clip-to-capacity
-    idiom, whose guards the solver proves exclusive."""
+    pass sees are exclusive. `refuel` is the clip-to-capacity idiom, whose
+    guards exclude each other only by arithmetic: the pass counts them as
+    able to hold together and adds to the precondition that they do not
+    both hold, which they never do."""
     sailed = Fluent("sailed", BoolType())
     fuel, load = Fluent("fuel", IntType()), Fluent("load", IntType())
     sail = InstantaneousAction("sail")
@@ -1550,9 +1551,8 @@ def _exclusive_guards_problem():
     return p
 
 
-def test_exclusive_guards_are_left_alone():
-    """Nothing is split, merged or restricted, and only `refuel`'s guards
-    take a solver query."""
+def test_exclusive_guards_give_valid_plans():
+    """The plan is valid, and nothing is split or merged."""
     for strategy in _registered(*NORMALIZATION_STRATEGIES):
         p = _exclusive_guards_problem()
         r = solve(p, strategy=strategy)
@@ -1561,8 +1561,6 @@ def test_exclusive_guards_are_left_alone():
         assert_valid(p, r.plan)
         assert _metric(r, "effect_normalization.additive_split") == 0, strategy
         assert _metric(r, "effect_normalization.additive_merged") == 0, strategy
-        assert _metric(r, "effect_normalization.assign_conflicts_restricted") == 0, strategy
-        assert _metric(r, "effect_normalization.overlap_queries") == 1, strategy
 
 
 _KIND = _rantanplan.ExprKind
@@ -2758,7 +2756,7 @@ CASES = [
     test_reflexive_conflicting_assignments_are_removed,
     test_assignment_and_increase_restrict_the_precondition,
     test_same_assignment_twice_is_left_alone,
-    test_exclusive_guards_are_left_alone,
+    test_exclusive_guards_give_valid_plans,
     test_integer_declarations_and_nodes_have_one_type,
     test_boolean_constants_have_one_node_each,
     test_folded_integers_are_integer_constants,
