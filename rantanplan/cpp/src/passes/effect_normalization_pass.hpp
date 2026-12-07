@@ -49,12 +49,14 @@ namespace rantanplan {
  *        when a: x += 200;  when b: x := 200
  *        -> the precondition gains  not (a and b)
  *
- * Writes whose guards cannot hold together are left alone. Whether they can
- * is asked of Z3, over a single state; a pessimistic "yes" is safe, since
- * every rewrite above is exact in every state.
+ * Writes whose guards plainly cannot hold together (one is the constant
+ * false, or the negation of the other) are left alone. Any other guards count
+ * as able to hold together, which is safe, since every rewrite above is exact
+ * in every state.
  *
- * An action that can never apply after case 6 or 7, or has no effect, is
- * removed; nothing else is, so "proven unsolvable" stays a proof. Cases 6
+ * An action whose precondition is plainly false after case 6 or 7, or that
+ * has no effect, is removed; nothing else is, so "proven unsolvable" stays a
+ * proof. Cases 6
  * and 7 also print a warning (the model has a write conflict, an error in
  * Unified Planning and PDDL 2.1). Every case is counted in the statistics
  * effect_normalization.*.

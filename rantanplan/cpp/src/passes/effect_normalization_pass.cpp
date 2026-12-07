@@ -1,17 +1,11 @@
 #include "effect_normalization_pass.hpp"
 #include "../util/logger.hpp"
-#include "../util/scoped_timer.hpp"
 #include "../util/stats.hpp"
 #include "../problem/effect_expression.hpp"
 #include "../problem/expr_builder.hpp"
-#include "../z3core/grounded_encoding_visitor.hpp"
-#include "../z3core/z3_variable_factory.hpp"
-
-#include <z3++.h>
 
 #include <algorithm>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -19,7 +13,6 @@
 #include <vector>
 
 namespace rantanplan {
-namespace {
 
 /// Above this many distinct guards on the increases and decreases of one
 /// fluent (more than 2^4 = 16 split writes), case 4 warns before splitting.
@@ -29,14 +22,14 @@ constexpr size_t kSplitWarningGuards = 4;
 using GuardedWrites = std::pair<ExprID, std::vector<const EffectExpression*>>;
 
 /// Two assignments of the same value (case 5).
-bool same_assignment(const EffectExpression& a, const EffectExpression& b) {
+static bool same_assignment(const EffectExpression& a, const EffectExpression& b) {
     return a.kind() == EffectExpression::Kind::ASSIGN &&
            b.kind() == EffectExpression::Kind::ASSIGN &&
            a.fluent_id() == b.fluent_id() && a.value_id() == b.value_id();
 }
 
 /// The value of a numeric constant, or nothing.
-std::optional<Rational> numeric_constant(const ExprPool& pool, ExprID id) {
+static std::optional<Rational> numeric_constant(const ExprPool& pool, ExprID id) {
     if (!id.valid() || !pool.is_constant(id)) return std::nullopt;
     if (pool.payload_is_int(id)) return Rational::of(pool.payload_int(id));
     if (pool.payload_is_real(id)) return pool.payload_real(id);
@@ -47,8 +40,8 @@ std::optional<Rational> numeric_constant(const ExprPool& pool, ExprID id) {
 /// constant true left out; nothing if they plainly cannot all hold: one is the
 /// constant false, or one is the negation of another, as in (= load 0) and
 /// (not (= load 0)).
-std::optional<std::vector<ExprID>> conjuncts(const ExprPool& pool,
-                                             const std::vector<ExprID>& parts) {
+static std::optional<std::vector<ExprID>> conjuncts(const ExprPool& pool,
+                                                    const std::vector<ExprID>& parts) {
     std::vector<ExprID> open;
     std::vector<ExprID> stack(parts.rbegin(), parts.rend());
     while (!stack.empty()) {
@@ -74,7 +67,7 @@ std::optional<std::vector<ExprID>> conjuncts(const ExprPool& pool,
 
 /// `effects` with the writes of each fluent in `replacement` replaced by its
 /// new writes, which take the place of the fluent's first write.
-std::vector<Effect> replace_writes(
+static std::vector<Effect> replace_writes(
         const std::vector<Effect>& effects,
         const std::unordered_map<ExprID, std::vector<Effect>>& replacement) {
     std::vector<Effect> rebuilt;
@@ -90,6 +83,8 @@ std::vector<Effect> replace_writes(
     return rebuilt;
 }
 
+namespace {
+
 /// Rewrites the actions of one problem, one at a time, as the class comment
 /// of EffectNormalizationPass describes (cases 1 to 7), and counts what it
 /// does. apply() builds one per run: a pass holds no state of its own.
@@ -99,7 +94,8 @@ public:
         : problem_(problem), pool_(*problem.pool_ptr()), builder_(pool_) {}
 
     /// Rewrites `action` in place. Returns false if the action is to be
-    /// removed: it can never apply (after case 6 or 7), or it has no effect.
+    /// removed: its precondition is plainly false (after case 6 or 7), or it
+    /// has no effect.
     bool normalize(Action& action) {
         const std::vector<Effect> original = action.effects();
         const ExprID original_pre = precondition_of(action);
@@ -187,9 +183,6 @@ public:
                   static_cast<double>(removed_never_applicable_));
         stats.set("effect_normalization.actions_removed_no_effect",
                   static_cast<double>(removed_no_effect_));
-        stats.set("effect_normalization.overlap_queries", static_cast<double>(queries_));
-        stats.set("effect_normalization.overlap_ms", query_ms_);
-        stats.set("effect_normalization.overlap_setup_ms", setup_ms_);
 
         if (conflicts_.empty()) return;
         // Loud on purpose: the model has a write conflict that Unified Planning
@@ -391,10 +384,10 @@ private:
     ///     when w: y += 2;  when f: y += 3
     ///     -> when (w and not f): y += 2;  when (not w and f): y += 3;
     ///        when (w and f): y += 5
-    /// `overlap[i][j]` says whether guards i and j can hold together. A guard
-    /// that cannot hold with one that holds is false there anyway, so it is
-    /// left out of the combination's guard, and so are the combinations with
-    /// two such guards.
+    /// `overlap[i][j]` is false only if guards i and j cannot hold together.
+    /// A guard that cannot hold with one that holds is false there anyway, so
+    /// it is left out of the combination's guard, and so are the combinations
+    /// with two such guards.
     std::vector<Effect> split(const Action& action, ExprID fid,
                               const std::vector<const EffectExpression*>& unconditional,
                               const std::vector<GuardedWrites>& guarded,
@@ -502,53 +495,11 @@ private:
 
     // ── The overlap check ───────────────────────────────────────────────
 
-    /// Can all of `parts` hold in one state? Asked over a single state, with
-    /// no actions and no reachability. A no is exact. A yes may be
-    /// pessimistic, and so are an unknown answer and a formula the solver
-    /// cannot take, which count as yes; that is safe, because every rewrite above is
-    /// exact in every state, so a needless yes only costs a needless rewrite.
+    /// Can all of `parts` hold in one state? No only if they plainly cannot
+    /// (see conjuncts); otherwise yes. A needless yes is safe: every rewrite
+    /// above is exact in every state, so it only costs a needless rewrite.
     bool may_hold(const std::vector<ExprID>& parts) {
-        std::optional<std::vector<ExprID>> open = conjuncts(pool_, parts);
-        if (!open) return false;
-        if (open->empty()) return true;
-        return solver_may_hold(*open);
-    }
-
-    /// The Z3 part of may_hold, at pseudo-timestep -1 as in the
-    /// interference predicate.
-    bool solver_may_hold(const std::vector<ExprID>& formulas) {
-        ScopedTimer timer;  // measuring-only; summed into query_ms_
-        if (!solver_) start_solver();
-        ++queries_;
-        z3::expr_vector terms(*ctx_);
-        try {
-            for (ExprID f : formulas) terms.push_back(visitor_->convert_from_pool(f, -1));
-        } catch (const std::exception&) {
-            query_ms_ += timer.elapsed_ms();
-            return true;
-        }
-        bool unsat = false;
-        solver_->push();
-        try {
-            solver_->add(z3::mk_and(terms));
-            unsat = (solver_->check() == z3::unsat);
-        } catch (const std::exception&) {
-            unsat = false;
-        }
-        solver_->pop();
-        query_ms_ += timer.elapsed_ms();
-        return !unsat;
-    }
-
-    /// Built on the first query, so a problem that needs none builds nothing.
-    void start_solver() {
-        ScopedTimer setup;  // measuring-only
-        ctx_ = std::make_unique<z3::context>();
-        factory_ = std::make_unique<Z3VariableFactory>(*ctx_);
-        factory_->set_problem(&problem_);
-        visitor_ = std::make_unique<GroundedEncodingVisitor>(*ctx_, &problem_, factory_.get());
-        solver_ = std::make_unique<z3::solver>(*ctx_);
-        setup_ms_ = setup.elapsed_ms();
+        return conjuncts(pool_, parts).has_value();
     }
 
     // ── Helpers and state ───────────────────────────────────────────────
@@ -565,13 +516,6 @@ private:
     ExprPool& pool_;
     ExprBuilder builder_;
 
-    // Declaration order is destruction order reversed: the context is
-    // declared first, so it outlives every term and solver built from it.
-    std::unique_ptr<z3::context> ctx_;
-    std::unique_ptr<Z3VariableFactory> factory_;
-    std::unique_ptr<GroundedEncodingVisitor> visitor_;
-    std::unique_ptr<z3::solver> solver_;
-
     bool changed_ = false;
     size_t add_after_delete_ = 0;       ///< case 1, clears rewritten or removed
     size_t computed_merged_ = 0;        ///< case 2, fluents
@@ -581,9 +525,6 @@ private:
     std::vector<std::string> conflicts_;  ///< cases 6 and 7, "action on fluent"
     size_t removed_never_applicable_ = 0;
     size_t removed_no_effect_ = 0;
-    size_t queries_ = 0;                ///< overlap check, solver queries
-    double query_ms_ = 0.0;
-    double setup_ms_ = 0.0;
 };
 
 } // namespace
