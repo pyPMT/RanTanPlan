@@ -11,10 +11,12 @@ is the difference between 66.8s and 1.2s.
 This doc follows one tiny example through all three stages — what a symmetry
 (and an orbit) *is*, how RantanPlan *detects* symmetries, and how the
 encoder *breaks* them. The code lives in
-`symmetries/smt_symmetry_checker.{hpp,cpp}`, driven by
+`symmetries/symmetry_checker.{hpp,cpp}`, driven by
 `SymmetryAnalysisPass` and consumed by `GroundedEncoder::encode_symmetries`.
 Off by default: `--symmetries` on the CLI, `symmetries: True` through
-Unified Planning.
+Unified Planning. Detection reports no pair (see *Detection* below), so
+the option breaks no symmetry: the encoding stages below act on pairs that
+detection does not supply.
 
 **The running example.** One truck, three identical packages, load actions,
 and a goal that wants everything loaded:
@@ -35,7 +37,7 @@ six names for one plan. That factor is what we want back.
 flowchart LR
     subgraph preprocess
         SNAP["SymmetrySnapshotPass\n(canonicalized, lifted)"] --> DET
-        DET["detect_all_object_swaps\nZ3: init+goal invariant\nunder p_i ↔ p_j?"] --> SWAPS["ObjectSwap list\n(the orbit, as pairs)"]
+        DET["detect_all_object_swaps\ninit+goal invariant\nunder p_i ↔ p_j?\n(reports no pair)"] --> SWAPS["ObjectSwap list\n(the orbit, as pairs)"]
         SWAPS --> COMP["compute_symmetry_pairs\n(grounded problem):\nvariable + action pairs"]
         COMP --> ART["PreprocessedProblem\n.symmetry_data"]
     end
@@ -69,7 +71,7 @@ Picture a graph with one node per object and one edge per detected swap:
 An orbit is a connected component — here the triangle `{p1, p2, p3}`. The
 implementation stores the *edges* (the `ObjectSwap` list); orbits stay
 implicit. On `dump_trucks` dt10 the same picture has 10 package nodes and
-C(10,2) = 45 edges: one orbit of size 10, reported as "45 symmetric pairs".
+C(10,2) = 45 edges: one orbit of size 10, 45 symmetric pairs.
 The prize scales with the orbit: k interchangeable objects inflate the
 search by up to k!, and breaking the symmetry deflates it back.
 
@@ -78,7 +80,7 @@ chains — was considered and deliberately deferred. It is written up in full
 in **"The deferred alternative"** below, together with the corpus evidence
 that no current instance justifies building it.)
 
-## Detection: init + goal invariance, checked with Z3
+## Detection: init + goal invariance
 
 Why is it enough to look at the initial state and the goals — what about
 the actions? Because the *dynamics* cannot tell same-typed objects apart by
@@ -90,30 +92,33 @@ Rintanen, *Symmetry Reduction for SAT Representations of Transition
 Systems*, ICAPS 2003): **two objects are symmetric iff swapping them leaves
 init ∧ goals logically unchanged.**
 
-`detect_all_object_swaps` checks exactly that, pairwise, per type. For the
-pair `(p1, p2)` it builds the formula
+For the pair `(p1, p2)`, write the initial state and the goals as one
+formula
 
 ```
 φ   =   ¬in(p1)@0 ∧ ¬in(p2)@0 ∧ ¬in(p3)@0        (initial state, step 0)
       ∧  in(p1)@1 ∧  in(p2)@1 ∧  in(p3)@1        (goals, step 1)
 ```
 
-applies the Z3 substitution `p1 ↔ p2` to get `φσ`, and asks the solver
-whether `¬(φ ↔ φσ)` is satisfiable. Here `φσ` is literally the same
-conjunction with two conjuncts swapped in place, so no interpretation can
-distinguish them: **UNSAT → symmetric**.
+The swap `p1 ↔ p2` turns `φ` into `φσ`, which is literally the same
+conjunction with two conjuncts swapped in place: **symmetric**.
 
-Now break the symmetry on purpose to see the check say no. Change the
-initial state to `in(p1) = true`:
+`detect_all_object_swaps` is where this condition is decided, pairwise,
+per type. It reports no pair: nothing in the preprocessor decides the
+condition, so `symmetry_data` stays empty and the encoder breaks no
+symmetry.
+
+Now break the symmetry on purpose. Change the initial state to
+`in(p1) = true`:
 
 ```
 φ    =  in(p1)@0 ∧ ¬in(p2)@0 ∧ …
 φσ   =  in(p2)@0 ∧ ¬in(p1)@0 ∧ …
 ```
 
-An interpretation with `in(p1)@0 = true, in(p2)@0 = false` satisfies φ and
-falsifies φσ — SAT, not symmetric. One asymmetric fact is enough, which is
-exactly why two benchmark domains correctly report **zero** pairs:
+A state with `in(p1)` true and `in(p2)` false satisfies φ and falsifies
+φσ: not symmetric. One asymmetric fact is enough, which is why two
+benchmark domains have **no** symmetric pairs:
 
 - `labyrinth`: every card carries distinct static `connections` facts and a
   distinct starting cell. The cards are genuinely distinguishable.
@@ -122,18 +127,16 @@ exactly why two benchmark domains correctly report **zero** pairs:
   That is a real limitation of the swap-equivalence definition — goal-only
   symmetry would need a weaker notion this machinery doesn't implement.
 
-**Where the formula is built from matters.** Detection runs on a snapshot
+**Where detection reads the problem matters.** Detection runs on a snapshot
 captured mid-pipeline by `SymmetrySnapshotPass` (`api/solver_api.cpp`),
 after the canonicalize lowerings and before grounding, because three
 constraints pull in different directions:
 
-- *after* `TermResolution`/`ArrayLowering`/`SetLowering`, so the Z3
-  formula builder meets only scalar shapes. Taking the snapshot on the raw
-  problem used to crash on set problems (`SET_CONSTANT` has no Z3
-  translation) — and it is precisely the lowered membership cells
-  (`pat(p_i, l1)`) that make `dump_trucks`' package symmetry visible as
-  ordinary swappable atoms;
-- *before* `GroundingPass`, so the formula is the small lifted initial
+- *after* `TermResolution`/`ArrayLowering`/`SetLowering`, so detection
+  meets only scalar shapes: the lowered membership cells (`pat(p_i, l1)`)
+  are what make `dump_trucks`' package symmetry visible as ordinary
+  swappable atoms;
+- *before* `GroundingPass`, so detection reads the small lifted initial
   state, not the CWA-materialized one;
 - *before* `StaticFluentPass` — a **soundness** constraint, not a
   performance one: static facts (`connections(c1, N)`) live in the initial
@@ -291,7 +294,7 @@ detection — is the concrete trigger to revisit this section.
 
 ## Try it
 
-Detection and its effect, on the corpus domain where it bites:
+The corpus domain where symmetry breaking bites:
 
 ```python
 import time
@@ -309,8 +312,9 @@ for sym in (False, True):
         print(f"symmetries={sym}: {res.status.name} in {time.time()-t0:.1f}s")
 ```
 
-Expected: ~70s without symmetries, ~2s with (74.0 s and 1.7 s measured
-with four runs in parallel). Add `"verbosity": "info"`
-(and a log sink via `rantanplan._rantanplan.set_log_sink`) to see
-`Symmetry detection: 190 symmetric pairs` — the complete pairwise encoding
-of the one 20-package orbit (190 = C(20,2)).
+Expected: the same time with and without symmetries, since detection
+reports no pair. Add `"verbosity": "info"` (and a log sink via
+`rantanplan._rantanplan.set_log_sink`) to see
+`Symmetry detection: 0 symmetric pairs`. The 20 packages form one orbit,
+190 = C(20,2) symmetric pairs: the pairs the encoding above needs for the
+speed-up in *Cost and payoff*.

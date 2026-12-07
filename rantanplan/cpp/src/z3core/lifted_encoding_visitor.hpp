@@ -19,7 +19,6 @@ using SymbolTable = std::unordered_map<std::string, Z3Object>;
  * @brief Converts ExprID expressions to Z3 formulas using uninterpreted functions
  *
  * Creates uninterpreted Z3 functions for fluent applications (lifted encoding).
- * Used by SMTSymmetryChecker for symmetry detection via Z3 substitution.
  * Supports temporal encoding through timestep parameters.
  *
  * All conversion methods throw std::runtime_error on malformed expressions.
